@@ -25,8 +25,14 @@ var version = "dev"
 // DefaultAddr is where the local API listens (SPEC.md §17).
 const DefaultAddr = "127.0.0.1:47474"
 
-// ShutdownGrace is how long in-flight requests get to finish on exit.
-const ShutdownGrace = 10 * time.Second
+// HTTP timeouts for the local service.
+const (
+	ShutdownGrace     = 10 * time.Second // in-flight requests get this long to finish on exit
+	ReadHeaderTimeout = 5 * time.Second  // a client must send its headers within this time
+	ReadTimeout       = 30 * time.Second // whole request, body included
+	WriteTimeout      = 30 * time.Second // whole response
+	IdleTimeout       = 2 * time.Minute  // keep-alive connections are closed after this much silence
+)
 
 const usage = `leftoff — memory for AI coding tools
 
@@ -133,10 +139,10 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 	}
 	httpServer := &http.Server{
 		Handler:           api.New(s, logger, version).Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		ReadTimeout:       ReadTimeout,
+		WriteTimeout:      WriteTimeout,
+		IdleTimeout:       IdleTimeout,
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.Serve(ln) }()
@@ -225,6 +231,9 @@ func dbCommand(dir string, args []string, logger *slog.Logger) error {
 			return errors.New("stop leftoff before restoring")
 		}
 		if err != nil {
+			if q != "" {
+				fmt.Fprintln(os.Stderr, "your previous database is kept in:", q)
+			}
 			return err
 		}
 		fmt.Println("restored:", src)

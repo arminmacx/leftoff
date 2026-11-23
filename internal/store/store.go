@@ -94,10 +94,7 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	policy := opts.Backup
-	if policy == (BackupPolicy{}) {
-		policy = DefaultBackupPolicy
-	}
+	policy := opts.Backup.withDefaults()
 	if err := os.MkdirAll(filepath.Join(opts.Dir, BackupDirName), 0o700); err != nil {
 		return nil, fmt.Errorf("store: create data folder: %w", err)
 	}
@@ -177,14 +174,17 @@ func (s *Store) Dir() string { return s.dir }
 // main file, closes the database and releases the folder lock.
 func (s *Store) Close() error {
 	var errs []error
-	if s.db != nil && s.dirty.Load() {
-		if _, err := s.Backup(context.Background()); err != nil {
-			s.log.Error("snapshot at shutdown failed", "err", err)
-		}
-	}
 	if s.db != nil {
+		// Checkpoint before the snapshot: the checkpoint writes to the
+		// database file, and doing it after would make the file look newer
+		// than the snapshot, causing a needless snapshot on the next start.
 		if _, err := s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 			errs = append(errs, fmt.Errorf("checkpoint: %w", err))
+		}
+		if s.dirty.Load() {
+			if _, err := s.Backup(context.Background()); err != nil {
+				s.log.Error("snapshot at shutdown failed", "err", err)
+			}
 		}
 		if err := s.db.Close(); err != nil {
 			errs = append(errs, err)

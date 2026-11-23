@@ -87,6 +87,8 @@ func TestBadInput(t *testing.T) {
 		{"GET", "/api/v1/search?limit=-1", "", 400},
 		{"GET", "/api/v1/search?type=nope", "", 400},
 		{"PATCH", "/api/v1/notes/1", `{}`, 400},
+		{"POST", "/api/v1/notes", `{"project":"/p","tool":"t","type":"note","title":"a","source":"explicit"}{"title":"b"}`, 400},
+		{"POST", "/api/v1/notes", `{"project":"/p","tool":"t","type":"note","title":"a","source":"explicit"} junk`, 400},
 	}
 	for _, c := range cases {
 		if w := do(t, h, c.method, c.target, c.body); w.Code != c.want {

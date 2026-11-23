@@ -25,6 +25,21 @@ var DefaultBackupPolicy = BackupPolicy{MinGap: 10 * time.Minute, KeepRecent: 6, 
 // backupCheckEvery is how often RunBackups looks for unsaved changes.
 const backupCheckEvery = time.Minute
 
+// withDefaults fills unset fields from DefaultBackupPolicy, so a partly
+// filled policy can never mean "no gap" or "keep nothing".
+func (p BackupPolicy) withDefaults() BackupPolicy {
+	if p.MinGap <= 0 {
+		p.MinGap = DefaultBackupPolicy.MinGap
+	}
+	if p.KeepRecent < 1 {
+		p.KeepRecent = DefaultBackupPolicy.KeepRecent
+	}
+	if p.KeepDays < 0 {
+		p.KeepDays = DefaultBackupPolicy.KeepDays
+	}
+	return p
+}
+
 // Snapshot is one verified copy of the database.
 type Snapshot struct {
 	Path string    `json:"path"`
@@ -143,7 +158,7 @@ func snapshotsToDelete(snaps []Snapshot, p BackupPolicy) []Snapshot {
 	}
 	days := make(map[string]bool)
 	for _, snap := range snaps {
-		day := snap.Time.Format("2006-01-02")
+		day := snap.Time.Local().Format("2006-01-02") // the user's day, not UTC's
 		if days[day] {
 			continue
 		}
@@ -181,6 +196,9 @@ func (s *Store) prune() {
 func (s *Store) RunBackups(ctx context.Context) {
 	last := time.Time{}
 	if s.needsStartupSnapshot() {
+		// Unsaved changes from the previous run count as dirty, so the loop
+		// below retries if this first attempt fails.
+		s.markDirty()
 		if snap, ok := s.backupAndLog(ctx); ok {
 			last = snap.Time
 		}
@@ -207,19 +225,35 @@ func (s *Store) RunBackups(ctx context.Context) {
 	}
 }
 
-// needsStartupSnapshot reports whether the database files were modified
-// after the newest snapshot, or no snapshot exists.
+// needsStartupSnapshot reports whether the database holds changes that the
+// newest snapshot doesn't (for example writes made just before a crash), or
+// no usable snapshot exists. It compares the change counters of both.
 func (s *Store) needsStartupSnapshot() bool {
 	snaps, err := ListBackups(s.dir)
 	if err != nil || len(snaps) == 0 {
 		return true
 	}
-	for _, suffix := range []string{"", "-wal"} {
-		if info, err := os.Stat(s.path + suffix); err == nil && info.ModTime().After(snaps[0].Time) {
-			return true
-		}
+	ctx := context.Background()
+	live, err := changeSeq(ctx, s.db)
+	if err != nil {
+		return true
 	}
-	return false
+	if err := requireDatabaseFile(snaps[0].Path); err != nil {
+		return true
+	}
+	snapDB, err := sql.Open("sqlite", checkDSN(snaps[0].Path))
+	if err != nil {
+		return true
+	}
+	defer snapDB.Close()
+	saved, err := changeSeq(ctx, snapDB)
+	return err != nil || saved != live
+}
+
+func changeSeq(ctx context.Context, db *sql.DB) (int64, error) {
+	var n int64
+	err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'change_seq'`).Scan(&n)
+	return n, err
 }
 
 func (s *Store) backupAndLog(ctx context.Context) (Snapshot, bool) {

@@ -227,7 +227,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		return Note{}, err
 	}
 	s.markDirty()
-	return s.GetNote(ctx, userID, id)
+	// The note is saved; a cancelled request must not turn that into a
+	// reported failure (the caller might retry and store a duplicate).
+	return s.GetNote(context.WithoutCancel(ctx), userID, id)
 }
 
 func ensureProject(ctx context.Context, tx *sql.Tx, userID int64, key string, now int64) (int64, error) {
@@ -356,7 +358,7 @@ func (s *Store) UpdateNote(ctx context.Context, userID, id int64, u NoteUpdate) 
 		return Note{}, ErrNotFound
 	}
 	s.markDirty()
-	return s.GetNote(ctx, userID, id)
+	return s.GetNote(context.WithoutCancel(ctx), userID, id)
 }
 
 // DeleteNote removes a note. Its ID is never given to another note.

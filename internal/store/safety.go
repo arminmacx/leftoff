@@ -52,9 +52,38 @@ func quickCheck(ctx context.Context, path string) error {
 	return runCheck(ctx, path, "PRAGMA quick_check")
 }
 
-// integrityCheck runs SQLite's full consistency check on the file.
+// integrityCheck runs SQLite's full consistency check on an existing
+// database file. It refuses missing, empty and non-SQLite files first:
+// opening a missing path would create an empty database that passes the
+// check, which must never be mistaken for a good snapshot.
 func integrityCheck(ctx context.Context, path string) error {
+	if err := requireDatabaseFile(path); err != nil {
+		return err
+	}
 	return runCheck(ctx, path, "PRAGMA integrity_check")
+}
+
+// sqliteMagic starts every SQLite database file.
+const sqliteMagic = "SQLite format 3\x00"
+
+func requireDatabaseFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	header := make([]byte, len(sqliteMagic))
+	if _, err := io.ReadFull(f, header); err != nil || string(header) != sqliteMagic {
+		return &CheckFailedError{Details: []string{path + " is not a SQLite database"}}
+	}
+	return nil
 }
 
 func runCheck(ctx context.Context, path, pragma string) error {
@@ -118,7 +147,12 @@ func (s *Store) repair(ctx context.Context, cause error) (Recovery, error) {
 			continue
 		}
 		if err := installDatabase(snap.Path, s.path); err != nil {
-			return rec, fmt.Errorf("store: restore snapshot: %w", err)
+			// Put the damaged files back so the next start tries again
+			// instead of starting empty.
+			if uerr := unquarantine(qdir, s.path); uerr != nil {
+				return rec, fmt.Errorf("store: restore snapshot: %w (damaged files remain in %s: %v)", err, qdir, uerr)
+			}
+			return Recovery{}, fmt.Errorf("store: restore snapshot failed, database left as it was: %w", err)
 		}
 		rec.RestoredFrom = snap.Path
 		s.log.Warn("database restored from snapshot", "snapshot", snap.Path, "taken", snap.Time, "quarantine", qdir)
@@ -142,10 +176,13 @@ func RestoreSnapshot(ctx context.Context, dir, snapshot string) (string, error) 
 	}
 	defer lock.Unlock()
 
+	path := filepath.Join(dir, DBFileName)
+	if isDatabaseOrSidecar(snapshot, path) {
+		return "", fmt.Errorf("store: %s is the live database itself, not a snapshot; nothing was changed", snapshot)
+	}
 	if err := integrityCheck(ctx, snapshot); err != nil {
 		return "", fmt.Errorf("store: snapshot failed its check, nothing was changed: %w", err)
 	}
-	path := filepath.Join(dir, DBFileName)
 	qdir := ""
 	if _, err := os.Stat(path); err == nil {
 		qdir, err = quarantine(path, filepath.Join(dir, QuarantineDir), time.Now().UTC())
@@ -154,9 +191,52 @@ func RestoreSnapshot(ctx context.Context, dir, snapshot string) (string, error) 
 		}
 	}
 	if err := installDatabase(snapshot, path); err != nil {
-		return qdir, err
+		if qdir == "" {
+			return "", err
+		}
+		if uerr := unquarantine(qdir, path); uerr != nil {
+			return qdir, fmt.Errorf("store: restore failed: %w; your previous database is in %s (moving it back failed: %v)", err, qdir, uerr)
+		}
+		return "", fmt.Errorf("store: restore failed, previous database put back unchanged: %w", err)
 	}
 	return qdir, nil
+}
+
+// isDatabaseOrSidecar reports whether candidate is dbPath or one of its
+// sidecar files (by identity, so other spellings of the path count too).
+func isDatabaseOrSidecar(candidate, dbPath string) bool {
+	ci, err := os.Stat(candidate)
+	if err != nil {
+		return false
+	}
+	for _, suffix := range append([]string{""}, sidecarSuffixes...) {
+		if di, err := os.Stat(dbPath + suffix); err == nil && os.SameFile(ci, di) {
+			return true
+		}
+	}
+	return false
+}
+
+// unquarantine moves files from a quarantine folder back next to dbPath.
+// It only runs when nothing has been installed at dbPath yet.
+func unquarantine(qdir, dbPath string) error {
+	name := filepath.Base(dbPath)
+	for _, suffix := range append([]string{""}, sidecarSuffixes...) {
+		src := filepath.Join(qdir, name+suffix)
+		if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if _, err := os.Stat(dbPath + suffix); err == nil {
+			return fmt.Errorf("%s exists; not overwriting it", dbPath+suffix)
+		}
+		if err := os.Rename(src, dbPath+suffix); err != nil {
+			return err
+		}
+	}
+	if err := syncDir(filepath.Dir(dbPath)); err != nil {
+		return err
+	}
+	return os.Remove(qdir)
 }
 
 // quarantine moves a database and its sidecar files into a new timestamped

@@ -8,8 +8,14 @@ import (
 // migrations[i] upgrades the schema from version i to i+1. Existing entries
 // are never edited once released; changes go in a new entry.
 var migrations = []string{
-	// 1: users, projects, notes, keyword index.
+	// 1: change counter, users, projects, notes, keyword index.
 	`
+CREATE TABLE meta (
+	key   TEXT    PRIMARY KEY,
+	value INTEGER NOT NULL
+) WITHOUT ROWID;
+INSERT INTO meta (key, value) VALUES ('change_seq', 0);
+
 CREATE TABLE users (
 	id         INTEGER PRIMARY KEY,
 	name       TEXT    NOT NULL,
@@ -59,6 +65,18 @@ END;
 CREATE TRIGGER notes_fts_update AFTER UPDATE ON notes BEGIN
 	INSERT INTO notes_fts (notes_fts, rowid, title, body, files) VALUES ('delete', old.id, old.title, old.body, old.files);
 	INSERT INTO notes_fts (rowid, title, body, files) VALUES (new.id, new.title, new.body, new.files);
+END;
+
+-- Every change bumps change_seq, so a snapshot can be compared exactly
+-- with the live database.
+CREATE TRIGGER notes_seq_insert AFTER INSERT ON notes BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+CREATE TRIGGER notes_seq_update AFTER UPDATE ON notes BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+CREATE TRIGGER notes_seq_delete AFTER DELETE ON notes BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
 END;
 `,
 }

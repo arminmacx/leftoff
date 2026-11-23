@@ -279,12 +279,12 @@ func TestManualRestore(t *testing.T) {
 }
 
 func TestRetention(t *testing.T) {
-	base := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	base := time.Date(2026, 11, 23, 12, 0, 0, 0, time.Local)
 	var snaps []Snapshot
-	// 4 per day for 10 days, newest first.
+	// 4 per local day for 10 days, newest first.
 	for d := 0; d < 10; d++ {
 		for h := 0; h < 4; h++ {
-			ts := base.Add(-time.Duration(d)*24*time.Hour - time.Duration(h)*time.Hour)
+			ts := base.AddDate(0, 0, -d).Add(-time.Duration(h) * time.Hour).UTC()
 			snaps = append(snaps, Snapshot{Path: ts.Format(stampLayout), Time: ts})
 		}
 	}
@@ -332,7 +332,6 @@ func TestStartupSnapshotAfterChangesSinceNewest(t *testing.T) {
 	if s.needsStartupSnapshot() {
 		t.Fatal("fresh snapshot reported as stale")
 	}
-	time.Sleep(5 * time.Millisecond)
 	mustCreate(t, s, "written after the snapshot") // like a crash before the next snapshot
 	if !s.needsStartupSnapshot() {
 		t.Fatal("changes after the newest snapshot not detected")
@@ -350,5 +349,59 @@ func TestStaleTempsRemovedOnOpen(t *testing.T) {
 	defer s.Close()
 	if _, err := os.Stat(stale); err == nil {
 		t.Fatal("stale temp snapshot not removed")
+	}
+}
+
+func TestRestoreRefusesMissingEmptyAndNonDatabaseFiles(t *testing.T) {
+	dir := testDir(t)
+	ctx := context.Background()
+	s := openTest(t, dir)
+	n := mustCreate(t, s, "precious")
+	s.Close()
+
+	empty := filepath.Join(t.TempDir(), "empty.db")
+	os.WriteFile(empty, nil, 0o600)
+	text := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(text, []byte("hello, this is not a database at all"), 0o600)
+	missing := filepath.Join(t.TempDir(), "typo.db")
+
+	for _, src := range []string{missing, empty, text, filepath.Join(dir, DBFileName)} {
+		if _, err := RestoreSnapshot(ctx, dir, src); err == nil {
+			t.Errorf("restore from %s succeeded", src)
+		}
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Error("checking a missing snapshot created a file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, QuarantineDir)); err == nil {
+		t.Error("a refused restore moved the database")
+	}
+	s = openTest(t, dir)
+	defer s.Close()
+	if _, err := s.GetNote(ctx, LocalUserID, n.ID); err != nil {
+		t.Fatalf("database changed by refused restores: %v", err)
+	}
+}
+
+func TestCleanRestartTakesNoExtraSnapshot(t *testing.T) {
+	dir := testDir(t)
+	s := openTest(t, dir)
+	mustCreate(t, s, "x")
+	s.Close() // checkpoint, then shutdown snapshot
+	s = openTest(t, dir)
+	defer s.Close()
+	if s.needsStartupSnapshot() {
+		t.Fatal("clean restart wants a snapshot of data that is already in one")
+	}
+}
+
+func TestPartialPolicyGetsDefaults(t *testing.T) {
+	p := BackupPolicy{KeepRecent: 3}.withDefaults()
+	if p.MinGap != DefaultBackupPolicy.MinGap || p.KeepRecent != 3 || p.KeepDays != 0 {
+		t.Fatalf("got %+v", p)
+	}
+	p = BackupPolicy{MinGap: time.Minute}.withDefaults()
+	if p.KeepRecent < 1 {
+		t.Fatalf("policy would keep no snapshots: %+v", p)
 	}
 }
