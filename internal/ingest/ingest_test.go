@@ -1,0 +1,82 @@
+package ingest
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff-mem/internal/spool"
+	"github.com/arminmacx/leftoff-mem/internal/store"
+)
+
+func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func turn(session, msg string) []event.Event {
+	now := time.Now().UTC()
+	return []event.Event{
+		{Tool: "claude-code", Session: session, Project: "/p", Kind: event.UserPrompt, At: now, Text: "do it"},
+		{Tool: "claude-code", Session: session, Project: "/p", Kind: event.AssistantMessage, At: now.Add(time.Second), Text: msg},
+	}
+}
+
+func count(t *testing.T, s *store.Store) int {
+	hits, err := s.Search(context.Background(), store.LocalUserID, store.SearchQuery{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(hits)
+}
+
+// TestReplayAfterRestore is SPEC.md §8.1 layer 6: notes captured after the
+// snapshot come back when that snapshot is restored.
+func TestReplayAfterRestore(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	sp, _ := spool.Open(dir)
+	s, err := store.Open(ctx, store.Options{Dir: dir, Logger: quiet()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := New(s, sp, quiet(), 24*time.Hour)
+
+	sp.Append(ctx, turn("s1", "Refactored the parser into two smaller files")...)
+	if err := in.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	sp.Append(ctx, turn("s2", "Added retries to the uploader with backoff")...)
+	in.Drain(ctx)
+	if got := count(t, s); got != 2 {
+		t.Fatalf("before restore: %d notes", got)
+	}
+	s.Close()
+
+	if _, err := store.RestoreSnapshot(ctx, dir, snap.Path); err != nil {
+		t.Fatal(err)
+	}
+	s, err = store.Open(ctx, store.Options{Dir: dir, Logger: quiet()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := count(t, s); got != 1 {
+		t.Fatalf("restored snapshot should hold 1 note, has %d", got)
+	}
+	in = New(s, sp, quiet(), 24*time.Hour)
+	if err := in.Startup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s); got != 2 {
+		t.Fatalf("after replay: %d notes, want 2 (nothing lost, nothing doubled)", got)
+	}
+}

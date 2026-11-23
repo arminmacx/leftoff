@@ -1,0 +1,185 @@
+// Package claudecode turns Claude Code hook input into common events.
+// Field names were verified against Claude Code 2.1.330 (SPEC.md §5.3b).
+package claudecode
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff-mem/internal/privacy"
+)
+
+// Tool is this adapter's tool ID.
+const Tool = "claude-code"
+
+// Hook event names this adapter handles, in the order they are registered.
+var Events = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd"}
+
+// Limits applied before anything is written to disk.
+const (
+	MaxInputBytes   = 8 << 20 // hook stdin read at most
+	MaxPromptRunes  = 2000
+	MaxMessageRunes = 4000
+	MaxErrorRunes   = 1500 // kept from the end, where errors are
+	MaxCommandRunes = 500
+	MaxPathBytes    = 1024
+)
+
+// Input is the subset of hook stdin we use.
+type Input struct {
+	SessionID            string          `json:"session_id"`
+	Cwd                  string          `json:"cwd"`
+	HookEventName        string          `json:"hook_event_name"`
+	PromptID             string          `json:"prompt_id"`
+	Prompt               string          `json:"prompt"`
+	Source               string          `json:"source"`
+	Reason               string          `json:"reason"`
+	LastAssistantMessage string          `json:"last_assistant_message"`
+	StopHookActive       bool            `json:"stop_hook_active"`
+	ToolName             string          `json:"tool_name"`
+	ToolInput            json.RawMessage `json:"tool_input"`
+	ToolResponse         json.RawMessage `json:"tool_response"`
+	Error                string          `json:"error"`
+}
+
+// ReadInput parses hook stdin.
+func ReadInput(r io.Reader) (Input, error) {
+	var in Input
+	data, err := io.ReadAll(io.LimitReader(r, MaxInputBytes))
+	if err != nil {
+		return in, err
+	}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return in, fmt.Errorf("claude-code hook input: %w", err)
+	}
+	return in, nil
+}
+
+// Events maps one hook call to zero or more events. projectDir is
+// CLAUDE_PROJECT_DIR when set; otherwise the hook's cwd is the project.
+// changed, if set, is called at the end of a turn to list uncommitted files.
+func (in Input) Events(projectDir string, now time.Time, changed func(dir string) []event.ChangedFile) []event.Event {
+	project := projectDir
+	if project == "" {
+		project = in.Cwd
+	}
+	if in.SessionID == "" || project == "" {
+		return nil
+	}
+	base := event.Event{Tool: Tool, Session: in.SessionID, Project: project, At: now.UTC(), Turn: in.PromptID}
+	with := func(kind string, mod func(*event.Event)) []event.Event {
+		e := base
+		e.Kind = kind
+		if mod != nil {
+			mod(&e)
+		}
+		return []event.Event{e}
+	}
+
+	switch in.HookEventName {
+	case "SessionStart":
+		return with(event.SessionStart, func(e *event.Event) { e.Reason = in.Source })
+	case "SessionEnd":
+		return with(event.SessionEnd, func(e *event.Event) { e.Reason = in.Reason })
+	case "UserPromptSubmit":
+		return with(event.UserPrompt, func(e *event.Event) {
+			e.Text = privacy.Truncate(privacy.Clean(in.Prompt), MaxPromptRunes)
+		})
+	case "Stop":
+		if in.LastAssistantMessage == "" {
+			return nil
+		}
+		return with(event.AssistantMessage, func(e *event.Event) {
+			e.Text = privacy.Truncate(privacy.Clean(in.LastAssistantMessage), MaxMessageRunes)
+			if changed != nil {
+				e.Changed = changed(project)
+			}
+		})
+	case "PostToolUse":
+		return in.toolEvents(base, true)
+	case "PostToolUseFailure":
+		return in.toolEvents(base, false)
+	}
+	return nil
+}
+
+type toolInput struct {
+	FilePath     string `json:"file_path"`
+	NotebookPath string `json:"notebook_path"`
+	Command      string `json:"command"`
+	TaskID       string `json:"taskId"`
+	Status       string `json:"status"`
+	Subject      string `json:"subject"`
+}
+
+type taskCreateResponse struct {
+	Task struct {
+		ID      string `json:"id"`
+		Subject string `json:"subject"`
+	} `json:"task"`
+}
+
+func (in Input) toolEvents(base event.Event, ok bool) []event.Event {
+	var ti toolInput
+	_ = json.Unmarshal(in.ToolInput, &ti) // unknown tool shapes simply yield empty fields
+	e := base
+	e.ToolName = in.ToolName
+
+	switch in.ToolName {
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+		if !ok {
+			return nil
+		}
+		p := ti.FilePath
+		if p == "" {
+			p = ti.NotebookPath
+		}
+		if p == "" || len(p) > MaxPathBytes {
+			return nil
+		}
+		e.Kind, e.Path = event.FileEdit, p
+	case "Read":
+		if !ok || ti.FilePath == "" || len(ti.FilePath) > MaxPathBytes {
+			return nil
+		}
+		e.Kind, e.Path = event.FileRead, ti.FilePath
+	case "Bash":
+		if ti.Command == "" {
+			return nil
+		}
+		e.Kind = event.ToolCall
+		e.Command = privacy.Truncate(privacy.Clean(ti.Command), MaxCommandRunes)
+		e.OK = &ok
+		if !ok {
+			e.Text = privacy.Tail(privacy.Clean(in.Error), MaxErrorRunes)
+		}
+	case "TaskCreate":
+		if !ok {
+			return nil
+		}
+		var r taskCreateResponse
+		if json.Unmarshal(in.ToolResponse, &r) != nil || r.Task.ID == "" {
+			return nil
+		}
+		e.Kind, e.TaskID, e.TaskStatus = event.TaskUpdate, r.Task.ID, event.TaskPending
+		e.TaskSubject = privacy.Truncate(privacy.Clean(r.Task.Subject), MaxPromptRunes)
+	case "TaskUpdate":
+		if !ok || ti.TaskID == "" {
+			return nil
+		}
+		e.Kind, e.TaskID, e.TaskStatus = event.TaskUpdate, ti.TaskID, ti.Status
+		e.TaskSubject = privacy.Truncate(privacy.Clean(ti.Subject), MaxPromptRunes)
+	default:
+		return nil
+	}
+	return []event.Event{e}
+}
+
+// SavedLine is the Stop hook's output: one short line shown to the user.
+// Claude Code shows "systemMessage" to the user, not to the model.
+func SavedLine(title string) ([]byte, error) {
+	return json.Marshal(map[string]string{"systemMessage": "leftoff · saved: " + title})
+}

@@ -1,0 +1,262 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+)
+
+// Hook timeouts written into Claude Code's settings, in seconds (its unit).
+const (
+	sessionStartTimeoutSec = 10 // may start the helper and build the card
+	otherHookTimeoutSec    = 5  // appends one line to the spool
+)
+
+// mcpName is the name leftoff's MCP server is registered under.
+const mcpName = "leftoff"
+
+// hookMarker identifies leftoff's own hook commands in a settings file.
+const hookMarker = " hook " + claudecode.Tool + " "
+
+func defaultClaudeSettings() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude", "settings.json"), nil
+}
+
+func quoteArg(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\"'$`\\&|;<>()*?!#~") {
+		return s
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(s) + `"`
+}
+
+func executable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(exe)
+}
+
+func connectCommand(dir string, explicitDir bool, args []string) error {
+	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
+	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
+	noMCP := fs.Bool("no-mcp", false, "only add hooks; don't register the MCP server")
+	if len(args) == 0 || args[0] != claudecode.Tool {
+		return errors.New("usage: leftoff connect claude-code [-settings file] [-no-mcp]")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	path := *settingsPath
+	if path == "" {
+		p, err := defaultClaudeSettings()
+		if err != nil {
+			return err
+		}
+		path = p
+	}
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
+	prefix := quoteArg(exe)
+	if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
+		prefix += " -data-dir " + quoteArg(dir)
+	}
+
+	settings, err := readSettings(path)
+	if err != nil {
+		return err
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	for _, ev := range claudecode.Events {
+		timeout := otherHookTimeoutSec
+		if ev == "SessionStart" {
+			timeout = sessionStartTimeoutSec
+		}
+		groups := withoutOurHooks(hooks[ev])
+		groups = append(groups, map[string]any{
+			"hooks": []any{map[string]any{
+				"type":    "command",
+				"command": prefix + hookMarker + ev,
+				"timeout": timeout,
+			}},
+		})
+		hooks[ev] = groups
+	}
+	settings["hooks"] = hooks
+	backup, err := writeSettings(path, settings)
+	if err != nil {
+		return err
+	}
+	fmt.Println("hooks added to", path)
+	if backup != "" {
+		fmt.Println("previous settings saved as", backup)
+	}
+
+	if *noMCP {
+		return nil
+	}
+	claude, err := exec.LookPath("claude")
+	if err != nil {
+		fmt.Println("the claude command was not found; register the MCP server yourself with:")
+		fmt.Printf("  claude mcp add --scope user %s -- %s mcp -tool %s\n", mcpName, prefix, claudecode.Tool)
+		return nil
+	}
+	_ = exec.Command(claude, "mcp", "remove", "--scope", "user", mcpName).Run() // fine if it wasn't there
+	mcpArgs := []string{"mcp", "add", "--scope", "user", mcpName, "--", exe}
+	if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
+		mcpArgs = append(mcpArgs, "-data-dir", dir)
+	}
+	mcpArgs = append(mcpArgs, "mcp", "-tool", claudecode.Tool)
+	if out, err := exec.Command(claude, mcpArgs...).CombinedOutput(); err != nil {
+		return fmt.Errorf("registering the MCP server failed: %v: %s", err, out)
+	}
+	fmt.Println("MCP server registered with Claude Code as", mcpName)
+	fmt.Println("restart Claude Code to start using leftoff")
+	return nil
+}
+
+func disconnectCommand(args []string) error {
+	fs := flag.NewFlagSet("disconnect", flag.ContinueOnError)
+	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
+	if len(args) == 0 || args[0] != claudecode.Tool {
+		return errors.New("usage: leftoff disconnect claude-code [-settings file]")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	path := *settingsPath
+	if path == "" {
+		p, err := defaultClaudeSettings()
+		if err != nil {
+			return err
+		}
+		path = p
+	}
+	settings, err := readSettings(path)
+	if err != nil {
+		return err
+	}
+	if hooks, ok := settings["hooks"].(map[string]any); ok {
+		for ev, v := range hooks {
+			groups := withoutOurHooks(v)
+			if len(groups) == 0 {
+				delete(hooks, ev)
+			} else {
+				hooks[ev] = groups
+			}
+		}
+		if len(hooks) == 0 {
+			delete(settings, "hooks")
+		}
+	}
+	if _, err := writeSettings(path, settings); err != nil {
+		return err
+	}
+	fmt.Println("hooks removed from", path)
+	if *settingsPath == "" {
+		if claude, err := exec.LookPath("claude"); err == nil {
+			if exec.Command(claude, "mcp", "remove", "--scope", "user", mcpName).Run() == nil {
+				fmt.Println("MCP server removed from Claude Code")
+			}
+		}
+	}
+	return nil
+}
+
+// withoutOurHooks drops leftoff's hook entries from one event's groups,
+// keeping everything else exactly as it was.
+func withoutOurHooks(v any) []any {
+	groups, _ := v.([]any)
+	var out []any
+	for _, g := range groups {
+		gm, ok := g.(map[string]any)
+		if !ok {
+			out = append(out, g)
+			continue
+		}
+		handlers, _ := gm["hooks"].([]any)
+		var keep []any
+		for _, h := range handlers {
+			if hm, ok := h.(map[string]any); ok {
+				if cmd, _ := hm["command"].(string); strings.Contains(cmd, hookMarker) {
+					continue
+				}
+			}
+			keep = append(keep, h)
+		}
+		if len(handlers) > 0 && len(keep) == 0 {
+			continue // the group held only our hook
+		}
+		gm["hooks"] = keep
+		out = append(out, gm)
+	}
+	return out
+}
+
+func readSettings(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	settings := map[string]any{}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return settings, nil
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return nil, fmt.Errorf("%s is not valid JSON, so it was left untouched: %w", path, err)
+	}
+	return settings, nil
+}
+
+// writeSettings backs up the existing file, then replaces it atomically.
+func writeSettings(path string, settings map[string]any) (backup string, err error) {
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	data = append(data, '\n')
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+		old, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		backup = path + ".leftoff-backup-" + time.Now().Format("20060102-150405")
+		if err := os.WriteFile(backup, old, mode); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return backup, err
+	}
+	tmp := path + ".leftoff-tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return backup, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return backup, err
+	}
+	return backup, nil
+}

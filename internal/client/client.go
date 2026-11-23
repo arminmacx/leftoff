@@ -1,0 +1,130 @@
+// Package client talks to a running leftoff helper over its local API.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/store"
+)
+
+// Client calls one helper.
+type Client struct {
+	base string
+	http *http.Client
+}
+
+// New returns a client for the helper at addr (host:port).
+func New(addr string, timeout time.Duration) *Client {
+	return &Client{base: "http://" + addr, http: &http.Client{Timeout: timeout}}
+}
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		var e apiError
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
+		if e.Error == "" {
+			e.Error = resp.Status
+		}
+		return fmt.Errorf("leftoff: %s", e.Error)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Health returns nil when the helper answers.
+func (c *Client) Health(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/api/v1/health", nil, nil)
+}
+
+// Resume returns the start-of-session card ("" when there is nothing).
+func (c *Client) Resume(ctx context.Context, project, tool, session string) (string, error) {
+	q := url.Values{"project": {project}, "tool": {tool}, "session": {session}}
+	var out struct {
+		Text string `json:"text"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/resume?"+q.Encode(), nil, &out)
+	return out.Text, err
+}
+
+// Search runs a search.
+func (c *Client) Search(ctx context.Context, q store.SearchQuery) ([]store.SearchHit, error) {
+	v := url.Values{}
+	for k, s := range map[string]string{"q": q.Text, "project": q.Project, "type": q.Type, "tool": q.Tool} {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var out struct {
+		Results []store.SearchHit `json:"results"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/search?"+v.Encode(), nil, &out)
+	return out.Results, err
+}
+
+// GetNotes fetches full notes.
+func (c *Client) GetNotes(ctx context.Context, ids []int64) ([]store.Note, error) {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	var out struct {
+		Notes []store.Note `json:"notes"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/notes?ids="+strings.Join(parts, ","), nil, &out)
+	return out.Notes, err
+}
+
+// Timeline returns notes around a note.
+func (c *Client) Timeline(ctx context.Context, id int64, before, after int) ([]store.SearchHit, error) {
+	q := url.Values{"id": {strconv.FormatInt(id, 10)}, "before": {strconv.Itoa(before)}, "after": {strconv.Itoa(after)}}
+	var out struct {
+		Results []store.SearchHit `json:"results"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/timeline?"+q.Encode(), nil, &out)
+	return out.Results, err
+}
+
+// CreateNote saves a note.
+func (c *Client) CreateNote(ctx context.Context, n store.NewNote) (store.Note, error) {
+	var out store.Note
+	err := c.do(ctx, http.MethodPost, "/api/v1/notes", n, &out)
+	return out, err
+}

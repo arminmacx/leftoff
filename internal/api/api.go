@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
@@ -25,11 +27,22 @@ type Server struct {
 	log     *slog.Logger
 	version string
 	started time.Time
+	drain   func(context.Context) error // ingests waiting events before reads; may be nil
 }
 
-// New returns a server for s.
-func New(s *store.Store, logger *slog.Logger, version string) *Server {
-	return &Server{store: s, log: logger, version: version, started: time.Now()}
+// New returns a server for s. drain, if set, runs before reads so they see
+// events captured a moment ago.
+func New(s *store.Store, logger *slog.Logger, version string, drain func(context.Context) error) *Server {
+	return &Server{store: s, log: logger, version: version, started: time.Now(), drain: drain}
+}
+
+func (srv *Server) catchUp(r *http.Request) {
+	if srv.drain == nil {
+		return
+	}
+	if err := srv.drain(r.Context()); err != nil {
+		srv.log.Warn("ingest before read", "err", err)
+	}
 }
 
 // Handler returns the HTTP routes, guarded for local-only use.
@@ -42,6 +55,8 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/notes/{id}", srv.updateNote)
 	mux.HandleFunc("DELETE /api/v1/notes/{id}", srv.deleteNote)
 	mux.HandleFunc("GET /api/v1/search", srv.search)
+	mux.HandleFunc("GET /api/v1/timeline", srv.timeline)
+	mux.HandleFunc("GET /api/v1/resume", srv.resume)
 	return localOnly(mux)
 }
 
@@ -254,10 +269,71 @@ func (srv *Server) search(w http.ResponseWriter, r *http.Request) {
 		}
 		sq.Limit = n
 	}
+	srv.catchUp(r)
 	hits, err := srv.store.Search(r.Context(), store.LocalUserID, sq)
 	if err != nil {
 		srv.fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": hits})
+}
+
+// Timeline defaults.
+const (
+	DefaultTimelineSpan = 5
+)
+
+func intParam(w http.ResponseWriter, r *http.Request, name string, def int) (int, bool) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		writeError(w, http.StatusBadRequest, name+" must be a number of 0 or more")
+		return 0, false
+	}
+	return n, true
+}
+
+// timeline: GET /api/v1/timeline?id=&before=&after=
+func (srv *Server) timeline(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id must be a positive note ID")
+		return
+	}
+	before, ok := intParam(w, r, "before", DefaultTimelineSpan)
+	if !ok {
+		return
+	}
+	after, ok := intParam(w, r, "after", DefaultTimelineSpan)
+	if !ok {
+		return
+	}
+	hits, err := srv.store.Timeline(r.Context(), store.LocalUserID, id, before, after)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": hits})
+}
+
+// resume: GET /api/v1/resume?project=&tool=&session=
+func (srv *Server) resume(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("project") == "" || q.Get("tool") == "" {
+		writeError(w, http.StatusBadRequest, "project and tool are required")
+		return
+	}
+	srv.catchUp(r)
+	text, err := srv.store.Resume(r.Context(), store.LocalUserID, store.ResumeOptions{
+		Project: q.Get("project"), Tool: q.Get("tool"), CurrentSession: q.Get("session"),
+		Uncommitted: gitinfo.Uncommitted,
+	})
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
 }

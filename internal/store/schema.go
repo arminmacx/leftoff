@@ -79,6 +79,55 @@ CREATE TRIGGER notes_seq_delete AFTER DELETE ON notes BEGIN
 	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
 END;
 `,
+	// 2: captured sessions, events and tasks; ingested spool batches.
+	`
+CREATE TABLE sessions (
+	id           INTEGER PRIMARY KEY,
+	user_id      INTEGER NOT NULL REFERENCES users(id),
+	project_id   INTEGER NOT NULL REFERENCES projects(id),
+	tool         TEXT    NOT NULL,
+	tool_session TEXT    NOT NULL,
+	started_at   INTEGER NOT NULL,
+	last_at      INTEGER NOT NULL,
+	ended_at     INTEGER,
+	end_reason   TEXT    NOT NULL DEFAULT '',
+	UNIQUE (user_id, tool, tool_session)
+);
+CREATE INDEX sessions_by_project ON sessions (user_id, project_id, tool, last_at DESC);
+
+CREATE TABLE events (
+	id         INTEGER PRIMARY KEY,
+	session_id INTEGER NOT NULL REFERENCES sessions(id),
+	kind       TEXT    NOT NULL,
+	at         INTEGER NOT NULL,
+	turn       TEXT    NOT NULL DEFAULT '',
+	text       TEXT    NOT NULL DEFAULT '',
+	path       TEXT    NOT NULL DEFAULT '',
+	command    TEXT    NOT NULL DEFAULT '',
+	tool_name  TEXT    NOT NULL DEFAULT '',
+	ok         INTEGER -- 1 or 0 for tool_call, NULL otherwise
+);
+CREATE INDEX events_by_session_kind ON events (session_id, kind, id);
+
+CREATE TABLE tasks (
+	session_id INTEGER NOT NULL REFERENCES sessions(id),
+	task_id    TEXT    NOT NULL,
+	subject    TEXT    NOT NULL DEFAULT '',
+	status     TEXT    NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (session_id, task_id)
+) WITHOUT ROWID;
+
+CREATE TABLE ingested_batches (
+	name        TEXT    PRIMARY KEY,
+	ingested_at INTEGER NOT NULL,
+	events      INTEGER NOT NULL,
+	skipped     INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TRIGGER batches_seq AFTER INSERT ON ingested_batches BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+`,
 }
 
 // SchemaVersion is the version this build writes.

@@ -167,40 +167,10 @@ func encodeFiles(files []string) string {
 
 // CreateNote validates and stores a note.
 func (s *Store) CreateNote(ctx context.Context, userID int64, in NewNote) (Note, error) {
-	project := NormalizeProject(in.Project)
-	switch {
-	case project == "":
-		return Note{}, invalid("project is required")
-	case len(project) > MaxProjectBytes:
-		return Note{}, invalid("project is too long")
-	case strings.TrimSpace(in.Tool) == "":
-		return Note{}, invalid("tool is required")
-	case len(in.Tool) > MaxToolBytes:
-		return Note{}, invalid("tool is too long")
-	case len(in.Session) > MaxSessionBytes:
-		return Note{}, invalid("session is too long")
-	case !validType(in.Type):
-		return Note{}, invalid("type must be one of %s", strings.Join(NoteTypes, ", "))
-	case !validSource(in.Source):
-		return Note{}, invalid("source must be harvest, explicit, polish or rule:<name>")
-	}
-	if err := validateTitle(in.Title); err != nil {
+	project, err := validateNewNote(&in)
+	if err != nil {
 		return Note{}, err
 	}
-	if err := validateBody(in.Body); err != nil {
-		return Note{}, err
-	}
-	if err := validateFiles(in.Files); err != nil {
-		return Note{}, err
-	}
-	confidence := 1.0
-	if in.Confidence != nil {
-		confidence = *in.Confidence
-		if confidence < 0 || confidence > 1 {
-			return Note{}, invalid("confidence must be between 0 and 1")
-		}
-	}
-
 	now := time.Now().UTC().UnixMilli()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -212,14 +182,7 @@ func (s *Store) CreateNote(ctx context.Context, userID int64, in NewNote) (Note,
 	if err != nil {
 		return Note{}, err
 	}
-	res, err := tx.ExecContext(ctx, `
-INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, confidence, now, now)
-	if err != nil {
-		return Note{}, err
-	}
-	id, err := res.LastInsertId()
+	id, err := insertNote(ctx, tx, userID, projectID, in, now)
 	if err != nil {
 		return Note{}, err
 	}
@@ -230,6 +193,56 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	// The note is saved; a cancelled request must not turn that into a
 	// reported failure (the caller might retry and store a duplicate).
 	return s.GetNote(context.WithoutCancel(ctx), userID, id)
+}
+
+// validateNewNote checks in, fills defaults and returns the project key.
+func validateNewNote(in *NewNote) (string, error) {
+	project := NormalizeProject(in.Project)
+	switch {
+	case project == "":
+		return "", invalid("project is required")
+	case len(project) > MaxProjectBytes:
+		return "", invalid("project is too long")
+	case strings.TrimSpace(in.Tool) == "":
+		return "", invalid("tool is required")
+	case len(in.Tool) > MaxToolBytes:
+		return "", invalid("tool is too long")
+	case len(in.Session) > MaxSessionBytes:
+		return "", invalid("session is too long")
+	case !validType(in.Type):
+		return "", invalid("type must be one of %s", strings.Join(NoteTypes, ", "))
+	case !validSource(in.Source):
+		return "", invalid("source must be harvest, explicit, polish or rule:<name>")
+	}
+	if err := validateTitle(in.Title); err != nil {
+		return "", err
+	}
+	if err := validateBody(in.Body); err != nil {
+		return "", err
+	}
+	if err := validateFiles(in.Files); err != nil {
+		return "", err
+	}
+	if in.Confidence == nil {
+		one := 1.0
+		in.Confidence = &one
+	} else if *in.Confidence < 0 || *in.Confidence > 1 {
+		return "", invalid("confidence must be between 0 and 1")
+	}
+	in.Project = project
+	return project, nil
+}
+
+// insertNote stores an already validated note inside tx.
+func insertNote(ctx context.Context, tx *sql.Tx, userID, projectID int64, in NewNote, now int64) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
+INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, *in.Confidence, now, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 func ensureProject(ctx context.Context, tx *sql.Tx, userID int64, key string, now int64) (int64, error) {

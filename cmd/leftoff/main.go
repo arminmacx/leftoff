@@ -11,19 +11,20 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/api"
+	"github.com/arminmacx/leftoff-mem/internal/helper"
+	"github.com/arminmacx/leftoff-mem/internal/ingest"
 	"github.com/arminmacx/leftoff-mem/internal/paths"
+	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
-
-// DefaultAddr is where the local API listens (SPEC.md §17).
-const DefaultAddr = "127.0.0.1:47474"
 
 // HTTP timeouts for the local service.
 const (
@@ -37,7 +38,11 @@ const (
 const usage = `leftoff — memory for AI coding tools
 
 Usage:
-  leftoff serve [-addr host:port]     run the local memory service
+  leftoff serve [-addr host:port]     run the local memory service (started automatically by hooks)
+  leftoff connect claude-code         add leftoff's hooks and MCP server to Claude Code
+  leftoff disconnect claude-code      remove them again
+  leftoff hook <tool> <event>         called by an AI tool's hooks (reads the event on stdin)
+  leftoff mcp -tool <tool>            MCP server on stdin/stdout, called by an AI tool
   leftoff db check                    full consistency check (safe while running)
   leftoff db snapshots                list saved snapshots, newest first
   leftoff db backup                   take a snapshot now (leftoff must be stopped)
@@ -82,6 +87,14 @@ func run(args []string, logger *slog.Logger) error {
 		return serve(dir, rest[1:], logger)
 	case "db":
 		return dbCommand(dir, rest[1:], logger)
+	case "hook":
+		return hookCommand(dir, rest[1:])
+	case "mcp":
+		return mcpCommand(dir, rest[1:])
+	case "connect":
+		return connectCommand(dir, *dataDir != "", rest[1:])
+	case "disconnect":
+		return disconnectCommand(rest[1:])
 	case "version":
 		fmt.Println("leftoff", version)
 		return nil
@@ -96,9 +109,19 @@ func run(args []string, logger *slog.Logger) error {
 
 func serve(dir string, args []string, logger *slog.Logger) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("addr", DefaultAddr, "listen address (loopback only)")
+	addr := fs.String("addr", helper.Addr(), "listen address (loopback only)")
+	logFile := fs.String("log-file", "", "append logs to this file instead of stderr")
+	quietIfRunning := fs.Bool("quiet-if-running", false, "exit without error if leftoff already runs (used when hooks start it)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *logFile != "" {
+		f, err := os.OpenFile(*logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		logger = slog.New(slog.NewTextHandler(f, nil))
 	}
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
@@ -112,6 +135,9 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 	defer stop()
 
 	s, err := store.Open(ctx, store.Options{Dir: dir, Logger: logger})
+	if errors.Is(err, store.ErrLocked) && *quietIfRunning {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -125,20 +151,30 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 			"restored_from", rec.RestoredFrom, "damaged_files_kept_in", rec.QuarantinedTo)
 	}
 
-	backupsDone := make(chan struct{})
-	go func() {
-		s.RunBackups(ctx)
-		close(backupsDone)
-	}()
+	sp, err := spool.Open(dir)
+	if err != nil {
+		return err
+	}
+	// Ingested batches are kept as long as the oldest snapshot, plus a day.
+	keepDone := time.Duration(store.DefaultBackupPolicy.KeepDays+1) * 24 * time.Hour
+	ingester := ingest.New(s, sp, logger, keepDone)
+	if err := ingester.Startup(ctx); err != nil {
+		logger.Error("spool startup", "err", err)
+	}
+
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() { defer workers.Done(); s.RunBackups(ctx) }()
+	go func() { defer workers.Done(); ingester.Run(ctx) }()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		stop()
-		<-backupsDone
+		workers.Wait()
 		return err
 	}
 	httpServer := &http.Server{
-		Handler:           api.New(s, logger, version).Handler(),
+		Handler:           api.New(s, logger, version, ingester.Drain).Handler(),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,
@@ -161,7 +197,7 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		logger.Warn("shutdown", "err", err)
 	}
-	<-backupsDone
+	workers.Wait()
 	logger.Info("leftoff stopped")
 	return nil
 }

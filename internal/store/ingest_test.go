@@ -1,0 +1,281 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/event"
+)
+
+type evb struct {
+	tool, session, project string
+	t                      time.Time
+}
+
+func newEvb(session string) *evb {
+	return &evb{tool: "claude-code", session: session, project: "/home/u/app", t: time.Now().UTC().Add(-time.Hour)}
+}
+
+func (b *evb) e(kind string, mod func(*event.Event)) event.Event {
+	b.t = b.t.Add(time.Second)
+	e := event.Event{V: 1, Tool: b.tool, Session: b.session, Project: b.project, Kind: kind, At: b.t}
+	if mod != nil {
+		mod(&e)
+	}
+	return e
+}
+
+func ptr(v bool) *bool { return &v }
+
+func ingest(t *testing.T, s *Store, name string, evs ...event.Event) IngestResult {
+	t.Helper()
+	res, err := s.IngestBatch(context.Background(), LocalUserID, name, evs, 0)
+	if err != nil {
+		t.Fatalf("IngestBatch: %v", err)
+	}
+	return res
+}
+
+func TestIngestIsIdempotent(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	b := newEvb("s1")
+	evs := []event.Event{b.e(event.UserPrompt, func(e *event.Event) { e.Text = "hi" })}
+	if r := ingest(t, s, "batch-1", evs...); r.Events != 1 || r.AlreadyDone {
+		t.Fatalf("first ingest %+v", r)
+	}
+	if r := ingest(t, s, "batch-1", evs...); !r.AlreadyDone {
+		t.Fatalf("second ingest of same batch not skipped: %+v", r)
+	}
+	var n int
+	s.db.QueryRow("SELECT count(*) FROM events").Scan(&n)
+	if n != 1 {
+		t.Fatalf("%d events stored, want 1", n)
+	}
+	if ok, _ := s.IsBatchIngested(context.Background(), "batch-1"); !ok {
+		t.Fatal("batch not recorded")
+	}
+}
+
+func TestBadEventsSkipped(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	b := newEvb("s1")
+	good := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "x" })
+	noSession := b.e(event.UserPrompt, func(e *event.Event) { e.Session = "" })
+	r := ingest(t, s, "b", good, noSession)
+	if r.Events != 1 || r.Skipped != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestTurnNote(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	r := ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "fix the login loop"; e.Turn = "t1" }),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/auth/login.go"; e.Turn = "t1" }),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/auth/login.go"; e.Turn = "t1" }),
+		b.e(event.AssistantMessage, func(e *event.Event) {
+			e.Text = "Fixed the login redirect loop by checking the token first. Tests pass."
+			e.Turn = "t1"
+		}),
+		// A short reply with no edits makes no note.
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "thanks"; e.Turn = "t2" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "You're welcome."; e.Turn = "t2" }),
+	)
+	if len(r.Notes) != 1 {
+		t.Fatalf("want 1 note, got %v", r.Notes)
+	}
+	n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0])
+	if n.Type != "change" || n.Title != "Fixed the login redirect loop by checking the token first." ||
+		len(n.Files) != 1 || n.Files[0] != "auth/login.go" || n.Source != "rule:turn" || n.Session != "s1" {
+		t.Fatalf("note %+v", n)
+	}
+}
+
+func TestFailThenPass(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	r := ingest(t, s, "b1",
+		b.e(event.ToolCall, func(e *event.Event) {
+			e.Command = "go test ./..."
+			e.OK = ptr(false)
+			e.Text = "Exit code 1\n--- FAIL: TestLogin\nexpected 200 got 302"
+		}),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/auth/login.go" }),
+		b.e(event.ToolCall, func(e *event.Event) { e.Command = "go test ./..."; e.OK = ptr(true) }),
+		// Passing again without a new failure makes no second note.
+		b.e(event.ToolCall, func(e *event.Event) { e.Command = "go test ./..."; e.OK = ptr(true) }),
+		// Flaky: fail then pass with no edit in between is not a fix.
+		b.e(event.ToolCall, func(e *event.Event) { e.Command = "make lint"; e.OK = ptr(false); e.Text = "timeout" }),
+		b.e(event.ToolCall, func(e *event.Event) { e.Command = "make lint"; e.OK = ptr(true) }),
+	)
+	if len(r.Notes) != 1 {
+		t.Fatalf("want 1 bugfix note, got %v", r.Notes)
+	}
+	n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0])
+	if n.Type != "bugfix" || !strings.Contains(n.Title, "go test") || !strings.Contains(n.Body, "--- FAIL: TestLogin") ||
+		strings.Contains(n.Body, "Exit code") || n.Files[0] != "auth/login.go" {
+		t.Fatalf("note %+v", n)
+	}
+}
+
+func TestResumeCard(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+
+	// A new project costs nothing.
+	card, err := s.Resume(ctx, LocalUserID, ResumeOptions{Project: "/home/u/app", Tool: "claude-code"})
+	if err != nil || card != "" {
+		t.Fatalf("empty project card = %q, %v", card, err)
+	}
+
+	b := newEvb("s1")
+	ingest(t, s, "b1",
+		b.e(event.SessionStart, nil),
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "add rate limiting to the API" }),
+		b.e(event.TaskUpdate, func(e *event.Event) { e.TaskID = "1"; e.TaskSubject = "Write limiter"; e.TaskStatus = "pending" }),
+		b.e(event.TaskUpdate, func(e *event.Event) { e.TaskID = "2"; e.TaskSubject = "Add tests"; e.TaskStatus = "pending" }),
+		b.e(event.TaskUpdate, func(e *event.Event) { e.TaskID = "1"; e.TaskStatus = "completed" }),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/api/limit.go" }),
+		b.e(event.ToolCall, func(e *event.Event) {
+			e.Command = "go test ./api"
+			e.OK = ptr(false)
+			e.Text = "Exit code 1\nlimit_test.go:12: want 429"
+		}),
+		b.e(event.AssistantMessage, func(e *event.Event) {
+			e.Text = "Added a token-bucket limiter in api/limit.go. One test still fails on the 429 status."
+		}),
+		b.e(event.SessionEnd, func(e *event.Event) { e.Reason = "prompt_input_exit" }),
+	)
+	// Another tool worked here later.
+	o := newEvb("c1")
+	o.tool = "codex-cli"
+	o.t = b.t.Add(time.Minute)
+	ingest(t, s, "b2", o.e(event.UserPrompt, func(e *event.Event) { e.Text = "something else" }))
+
+	card, err = s.Resume(ctx, LocalUserID, ResumeOptions{
+		Project: "/home/u/app", Tool: "claude-code", CurrentSession: "s2",
+		Uncommitted: func(string) []string { return []string{"api/limit.go"} },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"leftoff memory · app · last session",
+		"Asked: add rate limiting to the API",
+		"Stopped at: Added a token-bucket limiter",
+		"Open tasks: Add tests",
+		"Still failing: `go test ./api` — limit_test.go:12: want 429",
+		"Edited: api/limit.go",
+		"Uncommitted: api/limit.go",
+		"Also here: codex-cli",
+		"Details: leftoff MCP tools",
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("card missing %q:\n%s", want, card)
+		}
+	}
+	if strings.Contains(card, "change: Added a token-bucket limiter") {
+		t.Error("the note made from the last message repeats the Stopped at line")
+	}
+	if strings.Contains(card, "Write limiter") {
+		t.Error("completed task shown as open")
+	}
+	if strings.Contains(card, "something else") {
+		t.Error("another tool's content leaked into the card (sharing is off)")
+	}
+	if len(card) > MaxResumeChars {
+		t.Errorf("card is %d chars, budget %d", len(card), MaxResumeChars)
+	}
+	// A later question-only session must not hide the open task or edits.
+	q := newEvb("s3")
+	q.t = o.t.Add(time.Minute)
+	ingest(t, s, "b3",
+		q.e(event.UserPrompt, func(e *event.Event) { e.Text = "what is left?" }),
+		q.e(event.AssistantMessage, func(e *event.Event) { e.Text = "The tests task is still open." }))
+	card3, _ := s.Resume(ctx, LocalUserID, ResumeOptions{Project: "/home/u/app", Tool: "claude-code", CurrentSession: "s4"})
+	if !strings.Contains(card3, "Open tasks: Add tests") || !strings.Contains(card3, "Edited: api/limit.go") || !strings.Contains(card3, "Asked: what is left?") {
+		t.Errorf("question-only session hid earlier work:\n%s", card3)
+	}
+
+	// The session that is starting is not its own "last session".
+	card2, _ := s.Resume(ctx, LocalUserID, ResumeOptions{Project: "/home/u/app", Tool: "claude-code", CurrentSession: "s1"})
+	if strings.Contains(card2, "Stopped at: Added a token-bucket") || strings.Contains(card2, "Open tasks: Add tests") {
+		t.Errorf("current session used as last session:\n%s", card2)
+	}
+}
+
+func TestFitBudgetKeepsEssentials(t *testing.T) {
+	lines := []resumeLine{
+		{100, "header"},
+		{10, strings.Repeat("x", 500)},
+		{50, strings.Repeat("y", 500)},
+		{99, "footer"},
+	}
+	got := fitBudget(lines, 600)
+	if !strings.Contains(got, "header") || !strings.Contains(got, "footer") || strings.Contains(got, "xxx") || !strings.Contains(got, "yyy") {
+		t.Fatalf("fitBudget dropped the wrong lines: %q", got)
+	}
+}
+
+func TestTimeline(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	var ids []int64
+	for i := 0; i < 5; i++ {
+		ids = append(ids, mustCreate(t, s, "n"+string(rune('a'+i))).ID)
+	}
+	other, _ := s.CreateNote(ctx, LocalUserID, NewNote{Project: "/elsewhere", Tool: "t", Type: "note", Title: "other project", Source: SourceExplicit})
+	hits, err := s.Timeline(ctx, LocalUserID, ids[2], 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 3 || hits[0].ID != ids[1] || hits[1].ID != ids[2] || hits[2].ID != ids[3] {
+		t.Fatalf("timeline %+v", hits)
+	}
+	for _, h := range hits {
+		if h.ID == other.ID {
+			t.Fatal("timeline crossed projects")
+		}
+	}
+}
+
+func TestShellEditsFromGitAreCounted(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	prompt := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "fix greeting"; e.Turn = "t1" })
+	msg := b.e(event.AssistantMessage, func(e *event.Event) {
+		e.Turn = "t1"
+		e.Text = "Fixed the typo in greeting.txt with a shell command."
+		e.Changed = []event.ChangedFile{
+			{Path: "/home/u/app/greeting.txt", ModTime: prompt.At.Add(500 * time.Millisecond)},
+			{Path: "/home/u/app/old-untracked.log", ModTime: prompt.At.Add(-time.Hour)}, // changed before this turn
+		}
+	})
+	r := ingest(t, s, "b1", prompt, msg)
+	if len(r.Notes) != 1 {
+		t.Fatalf("notes %v", r.Notes)
+	}
+	n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0])
+	if n.Type != "change" || len(n.Files) != 1 || n.Files[0] != "greeting.txt" {
+		t.Fatalf("note %+v", n)
+	}
+	// The message stays the last event of its turn.
+	var lastKind string
+	s.db.QueryRow("SELECT kind FROM events ORDER BY id DESC LIMIT 1").Scan(&lastKind)
+	if lastKind != event.AssistantMessage {
+		t.Fatalf("last event is %s", lastKind)
+	}
+}

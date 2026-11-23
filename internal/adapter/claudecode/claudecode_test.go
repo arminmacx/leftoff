@@ -1,0 +1,84 @@
+package claudecode
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/event"
+)
+
+// Payloads below are trimmed copies of what Claude Code 2.1.330 sent to a
+// recording hook (SPEC.md §5.3b).
+var recorded = map[string]string{
+	"SessionStart":     `{"session_id":"401d","cwd":"/w/p","hook_event_name":"SessionStart","source":"startup"}`,
+	"UserPromptSubmit": `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"UserPromptSubmit","prompt":"create hello.txt; my password=hunter2hunter2"}`,
+	"Write":            `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/w/p/hello.txt","content":"hi\n"},"tool_response":{"type":"create","filePath":"/w/p/hello.txt"}}`,
+	"BashFail":         `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"ls nonexistent-dir","description":"x"},"error":"Exit code 2\nls: cannot access 'nonexistent-dir': No such file or directory","is_interrupt":false}`,
+	"TaskCreate":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"TaskCreate","tool_input":{"subject":"Create hello.txt","description":"d"},"tool_response":{"task":{"id":"1","subject":"Create hello.txt","description":"d"}}}`,
+	"TaskUpdate":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"TaskUpdate","tool_input":{"taskId":"1","status":"completed"},"tool_response":{"success":true,"taskId":"1"}}`,
+	"ToolSearch":       `{"session_id":"401d","cwd":"/w/p","hook_event_name":"PostToolUse","tool_name":"ToolSearch","tool_input":{"query":"x"},"tool_response":{}}`,
+	"Stop":             `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"I created hello.txt with hi. Done."}`,
+	"SessionEnd":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"SessionEnd","reason":"other"}`,
+}
+
+func parse(t *testing.T, name, projectDir string) []event.Event {
+	t.Helper()
+	in, err := ReadInput(strings.NewReader(recorded[name]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in.Events(projectDir, time.Unix(0, 0), nil)
+}
+
+func TestRecordedPayloads(t *testing.T) {
+	one := func(name string) event.Event {
+		evs := parse(t, name, "")
+		if len(evs) != 1 {
+			t.Fatalf("%s: %d events", name, len(evs))
+		}
+		e := evs[0]
+		if e.Tool != Tool || e.Session != "401d" || e.Project != "/w/p" {
+			t.Fatalf("%s: base fields %+v", name, e)
+		}
+		return e
+	}
+	if e := one("SessionStart"); e.Kind != event.SessionStart || e.Reason != "startup" {
+		t.Errorf("SessionStart %+v", e)
+	}
+	if e := one("UserPromptSubmit"); e.Kind != event.UserPrompt || e.Turn != "016" || strings.Contains(e.Text, "hunter2") {
+		t.Errorf("prompt %+v (secret must be redacted)", e)
+	}
+	if e := one("Write"); e.Kind != event.FileEdit || e.Path != "/w/p/hello.txt" {
+		t.Errorf("Write %+v", e)
+	}
+	if e := one("BashFail"); e.Kind != event.ToolCall || e.OK == nil || *e.OK || e.Command != "ls nonexistent-dir" || !strings.Contains(e.Text, "cannot access") {
+		t.Errorf("BashFail %+v", e)
+	}
+	if e := one("TaskCreate"); e.Kind != event.TaskUpdate || e.TaskID != "1" || e.TaskSubject != "Create hello.txt" || e.TaskStatus != event.TaskPending {
+		t.Errorf("TaskCreate %+v", e)
+	}
+	if e := one("TaskUpdate"); e.TaskID != "1" || e.TaskStatus != event.TaskCompleted {
+		t.Errorf("TaskUpdate %+v", e)
+	}
+	if e := one("Stop"); e.Kind != event.AssistantMessage || !strings.HasPrefix(e.Text, "I created hello.txt") {
+		t.Errorf("Stop %+v", e)
+	}
+	if e := one("SessionEnd"); e.Kind != event.SessionEnd || e.Reason != "other" {
+		t.Errorf("SessionEnd %+v", e)
+	}
+	if evs := parse(t, "ToolSearch", ""); len(evs) != 0 {
+		t.Errorf("unrelated tool produced events: %+v", evs)
+	}
+	// CLAUDE_PROJECT_DIR wins over cwd.
+	if evs := parse(t, "SessionStart", "/w/root"); evs[0].Project != "/w/root" {
+		t.Errorf("project dir not used: %+v", evs[0])
+	}
+}
+
+func TestSavedLine(t *testing.T) {
+	b, _ := SavedLine("Fixed the login loop")
+	if string(b) != `{"systemMessage":"leftoff · saved: Fixed the login loop"}` {
+		t.Errorf("SavedLine = %s", b)
+	}
+}

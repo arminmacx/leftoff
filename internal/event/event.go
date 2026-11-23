@@ -1,0 +1,58 @@
+// Package event defines the common format every tool adapter produces
+// (SPEC.md §5.2).
+package event
+
+import "time"
+
+// Version is the spool line format version.
+const Version = 1
+
+// Kinds of events.
+const (
+	SessionStart     = "session_start"
+	SessionEnd       = "session_end"
+	UserPrompt       = "user_prompt"
+	AssistantMessage = "assistant_message"
+	ToolCall         = "tool_call"
+	FileRead         = "file_read"
+	FileEdit         = "file_edit"
+	TaskUpdate       = "task_update"
+)
+
+// Event is one thing that happened in an AI tool session.
+type Event struct {
+	V       int       `json:"v"`
+	Tool    string    `json:"tool"`    // adapter ID, e.g. "claude-code"
+	Session string    `json:"session"` // the tool's own session ID
+	Project string    `json:"project"` // project folder
+	Kind    string    `json:"kind"`
+	At      time.Time `json:"at"`
+	Turn    string    `json:"turn,omitempty"` // the tool's ID for the current user turn, if it has one
+
+	Text        string `json:"text,omitempty"`    // prompt, agent message or error text
+	Path        string `json:"path,omitempty"`    // file for file_read / file_edit
+	Command     string `json:"command,omitempty"` // shell command for tool_call
+	ToolName    string `json:"tool_name,omitempty"`
+	OK          *bool  `json:"ok,omitempty"` // tool_call outcome
+	TaskID      string `json:"task_id,omitempty"`
+	TaskSubject string `json:"task_subject,omitempty"`
+	TaskStatus  string `json:"task_status,omitempty"`
+	Reason      string `json:"reason,omitempty"` // why a session started or ended
+
+	// Changed lists uncommitted files and their modification times, taken
+	// when the agent finished a turn. It catches edits made through shell
+	// commands, which file_edit events don't see.
+	Changed []ChangedFile `json:"changed,omitempty"`
+}
+
+// ChangedFile is one uncommitted file seen at the end of a turn.
+type ChangedFile struct {
+	Path    string    `json:"path"` // absolute
+	ModTime time.Time `json:"mod_time"`
+}
+
+// Task statuses we record.
+const (
+	TaskPending   = "pending"
+	TaskCompleted = "completed"
+)
