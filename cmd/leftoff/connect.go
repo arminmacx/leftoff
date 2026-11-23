@@ -24,15 +24,9 @@ const (
 const mcpName = "leftoff"
 
 // hookMarker identifies leftoff's own hook commands in a settings file.
-const hookMarker = " hook " + claudecode.Tool + " "
+const hookMarker = claudecode.HookMarker
 
-func defaultClaudeSettings() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".claude", "settings.json"), nil
-}
+func defaultClaudeSettings() (string, error) { return claudecode.SettingsPath() }
 
 func quoteArg(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t\"'$`\\&|;<>()*?!#~") {

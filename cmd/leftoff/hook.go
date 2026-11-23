@@ -12,6 +12,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/current"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
 	"github.com/arminmacx/leftoff-mem/internal/privacy"
+	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 	"github.com/arminmacx/leftoff-mem/internal/summary"
@@ -49,6 +50,13 @@ func runHook(dir string, args []string) error {
 	}
 	in.HookEventName = args[1] // trust our own registration over the payload
 	events := in.Events(os.Getenv("CLAUDE_PROJECT_DIR"), time.Now())
+	prefs, err := settings.Load(dir)
+	if err != nil {
+		logHookError(dir, args, err) // broken settings never stop capture
+	}
+	if len(events) > 0 && prefs.IsIgnored(store.NormalizeProject(events[0].Project)) {
+		return nil // the user chose not to record this folder
+	}
 
 	sp, err := spool.Open(dir)
 	if err != nil {
@@ -90,7 +98,7 @@ func runHook(dir string, args []string) error {
 			return err
 		}
 		text := privacy.Clean(in.LastAssistantMessage)
-		if !summary.Worthy(text, 0) {
+		if prefs.HideSavedLine || !summary.Worthy(text, 0) {
 			return nil
 		}
 		if title := summary.Title(text); title != "" {

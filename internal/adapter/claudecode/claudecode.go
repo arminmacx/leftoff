@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/event"
@@ -184,6 +187,24 @@ func (in Input) ResumeExclude() string {
 		return ""
 	}
 	return in.SessionID
+}
+
+// HookMarker identifies leftoff's own hook commands in Claude Code settings.
+const HookMarker = " hook " + Tool + " "
+
+// SettingsPath is Claude Code's user settings file.
+func SettingsPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude", "settings.json"), nil
+}
+
+// Connected reports whether leftoff's hooks are in the settings file.
+func Connected(settingsPath string) bool {
+	data, err := os.ReadFile(settingsPath)
+	return err == nil && strings.Contains(string(data), HookMarker)
 }
 
 // SavedLine is the Stop hook's output: one short line shown to the user.

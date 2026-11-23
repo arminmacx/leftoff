@@ -56,7 +56,8 @@ func (s *Store) Resume(ctx context.Context, userID int64, o ResumeOptions) (stri
 	}
 	project := NormalizeProject(o.Project)
 	var projectID int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM projects WHERE user_id = ? AND key = ?`, userID, project).Scan(&projectID)
+	var shared bool
+	err := s.db.QueryRowContext(ctx, `SELECT id, shared FROM projects WHERE user_id = ? AND key = ?`, userID, project).Scan(&projectID, &shared)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -69,23 +70,33 @@ func (s *Store) Resume(ctx context.Context, userID int64, o ResumeOptions) (stri
 		lines = append(lines, resumeLine{priority, fmt.Sprintf(format, args...)})
 	}
 	name := path.Base(project)
+	// tf filters by tool; a shared project uses every tool's memory.
+	tf := o.Tool
+	if shared {
+		tf = ""
+	}
 
 	var sessID int64
 	var lastAt int64
+	var lastTool string
 	stoppedTitle := "" // the note made from the last message repeats "Stopped at"; skip it
 	err = s.db.QueryRowContext(ctx, `
-SELECT s.id, s.last_at FROM sessions s
-WHERE s.user_id = ? AND s.project_id = ? AND s.tool = ? AND s.tool_session <> ?
+SELECT s.id, s.last_at, s.tool FROM sessions s
+WHERE s.user_id = ? AND s.project_id = ? AND (? = '' OR s.tool = ?) AND s.tool_session <> ?
   AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id AND e.kind IN (?, ?))
 ORDER BY s.last_at DESC LIMIT 1`,
-		userID, projectID, o.Tool, o.CurrentSession, event.UserPrompt, event.AssistantMessage).Scan(&sessID, &lastAt)
+		userID, projectID, tf, tf, o.CurrentSession, event.UserPrompt, event.AssistantMessage).Scan(&sessID, &lastAt, &lastTool)
 	haveSession := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 
 	if haveSession {
-		add(100, "leftoff memory · %s · last session %s", name, ago(now, time.UnixMilli(lastAt)))
+		if shared {
+			add(100, "leftoff memory · %s (shared between tools) · last session %s in %s", name, ago(now, time.UnixMilli(lastAt)), lastTool)
+		} else {
+			add(100, "leftoff memory · %s · last session %s", name, ago(now, time.UnixMilli(lastAt)))
+		}
 
 		prompts, err := s.texts(ctx, `SELECT text FROM events WHERE session_id = ? AND kind = ? ORDER BY id DESC LIMIT ?`, sessID, event.UserPrompt, resumePrompts)
 		if err != nil {
@@ -113,10 +124,10 @@ ORDER BY s.last_at DESC LIMIT 1`,
 		tasks, err := s.texts(ctx, `
 SELECT subject FROM tasks WHERE session_id = (
 	SELECT t.session_id FROM tasks t JOIN sessions s ON s.id = t.session_id
-	WHERE s.user_id = ? AND s.project_id = ? AND s.tool = ? AND s.tool_session <> ?
+	WHERE s.user_id = ? AND s.project_id = ? AND (? = '' OR s.tool = ?) AND s.tool_session <> ?
 	ORDER BY t.updated_at DESC LIMIT 1)
 AND status NOT IN ('completed', 'deleted') AND subject <> '' ORDER BY updated_at LIMIT ?`,
-			userID, projectID, o.Tool, o.CurrentSession, resumeTasks)
+			userID, projectID, tf, tf, o.CurrentSession, resumeTasks)
 		if err != nil {
 			return "", err
 		}
@@ -133,10 +144,10 @@ AND status NOT IN ('completed', 'deleted') AND subject <> '' ORDER BY updated_at
 		edited, err := s.texts(ctx, `
 SELECT path FROM events WHERE kind = ? AND path <> '' AND session_id = (
 	SELECT e.session_id FROM events e JOIN sessions s ON s.id = e.session_id
-	WHERE s.user_id = ? AND s.project_id = ? AND s.tool = ? AND s.tool_session <> ? AND e.kind = ?
+	WHERE s.user_id = ? AND s.project_id = ? AND (? = '' OR s.tool = ?) AND s.tool_session <> ? AND e.kind = ?
 	ORDER BY e.id DESC LIMIT 1)
 GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
-			event.FileEdit, userID, projectID, o.Tool, o.CurrentSession, event.FileEdit, resumeEditedScan)
+			event.FileEdit, userID, projectID, tf, tf, o.CurrentSession, event.FileEdit, resumeEditedScan)
 		if err != nil {
 			return "", err
 		}
@@ -157,7 +168,7 @@ GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
 		}
 	}
 
-	notes, err := s.recentNotes(ctx, userID, projectID, o.Tool)
+	notes, err := s.recentNotes(ctx, userID, projectID, tf)
 	if err != nil {
 		return "", err
 	}
@@ -170,12 +181,19 @@ GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
 		shown++
 	}
 
-	others, err := s.otherTools(ctx, userID, projectID, o.Tool, lastAt)
-	if err != nil {
-		return "", err
+	var others []otherTool
+	if !shared { // when shared, other tools' work is already in the card
+		others, err = s.otherTools(ctx, userID, projectID, o.Tool, lastAt)
+		if err != nil {
+			return "", err
+		}
 	}
 	for _, ot := range others {
-		add(20, "Also here: %s worked on this %s (%d notes; not shared with this tool — sharing can be turned on in the leftoff dashboard)", ot.tool, ago(now, ot.lastAt), ot.notes)
+		noteWord := "notes"
+		if ot.notes == 1 {
+			noteWord = "note"
+		}
+		add(20, "Also here: %s worked on this %s (%d %s; not shared with this tool — sharing can be turned on in the leftoff dashboard)", ot.tool, ago(now, ot.lastAt), ot.notes, noteWord)
 	}
 
 	if len(lines) == 0 {
@@ -190,7 +208,7 @@ GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
 		return card, nil
 	}
 	// The map changes least, so it goes first (SPEC.md §9.3).
-	pm, err := s.projectMap(ctx, userID, projectID, project, o.Tool, now, o.Describe)
+	pm, err := s.projectMap(ctx, userID, projectID, project, tf, now, o.Describe)
 	if err != nil {
 		return "", err
 	}
@@ -286,8 +304,8 @@ type noteLine struct {
 // notes are left out (the "Stopped at" line covers the latest one).
 func (s *Store) recentNotes(ctx context.Context, userID, projectID int64, tool string) ([]noteLine, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, type, title FROM notes WHERE user_id = ? AND project_id = ? AND tool = ? AND type <> 'progress'
-ORDER BY created_at DESC, id DESC LIMIT ?`, userID, projectID, tool, resumeNotes)
+SELECT id, type, title FROM notes WHERE user_id = ? AND project_id = ? AND (? = '' OR tool = ?) AND type <> 'progress'
+ORDER BY created_at DESC, id DESC LIMIT ?`, userID, projectID, tool, tool, resumeNotes)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +379,9 @@ func (s *Store) Timeline(ctx context.Context, userID, anchorID int64, before, af
 		return nil, invalid("before and after must be between 0 and %d", MaxSearchLimit)
 	}
 	var projectID, created int64
-	err := s.db.QueryRowContext(ctx, `SELECT project_id, created_at FROM notes WHERE user_id = ? AND id = ? AND (? = '' OR tool = ?)`,
+	err := s.db.QueryRowContext(ctx, `
+SELECT n.project_id, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id
+WHERE n.user_id = ? AND n.id = ? AND (? = '' OR n.tool = ? OR p.shared = 1)`,
 		userID, anchorID, tool, tool).Scan(&projectID, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -369,7 +389,7 @@ func (s *Store) Timeline(ctx context.Context, userID, anchorID int64, before, af
 	if err != nil {
 		return nil, err
 	}
-	const cols = `SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.project_id = ? AND (? = '' OR n.tool = ?)`
+	const cols = `SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.project_id = ? AND (? = '' OR n.tool = ? OR p.shared = 1)`
 	older, err := s.hits(ctx, cols+` AND (n.created_at < ? OR (n.created_at = ? AND n.id < ?)) ORDER BY n.created_at DESC, n.id DESC LIMIT ?`,
 		userID, projectID, tool, tool, created, created, anchorID, before)
 	if err != nil {

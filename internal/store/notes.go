@@ -304,7 +304,7 @@ func (s *Store) GetNotes(ctx context.Context, userID int64, ids []int64, tool st
 	}
 	q := `SELECT ` + noteColumns + ` FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.id IN (` + strings.Join(marks, ",") + `)`
 	if tool != "" {
-		q += ` AND n.tool = ?`
+		q += ` AND (n.tool = ? OR p.shared = 1)`
 		args = append(args, tool)
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
@@ -467,7 +467,7 @@ WHERE n.user_id = ?`)
 		args = append(args, q.Type)
 	}
 	if q.Tool != "" {
-		sb.WriteString(` AND n.tool = ?`)
+		sb.WriteString(` AND (n.tool = ? OR p.shared = 1)`)
 		args = append(args, q.Tool)
 	}
 	if match != "" {

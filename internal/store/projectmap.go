@@ -54,8 +54,8 @@ SELECT e.path,
        sum(CASE WHEN e.kind = ? THEN 1 ELSE 0 END),
        max(e.at)
 FROM events e JOIN sessions s ON s.id = e.session_id
-WHERE s.user_id = ? AND s.project_id = ? AND s.tool = ? AND e.kind IN (?, ?) AND e.path <> ''
-GROUP BY e.path`, event.FileEdit, event.FileRead, userID, projectID, tool, event.FileEdit, event.FileRead)
+WHERE s.user_id = ? AND s.project_id = ? AND (? = '' OR s.tool = ?) AND e.kind IN (?, ?) AND e.path <> ''
+GROUP BY e.path`, event.FileEdit, event.FileRead, userID, projectID, tool, tool, event.FileEdit, event.FileRead)
 	if err != nil {
 		return "", err
 	}

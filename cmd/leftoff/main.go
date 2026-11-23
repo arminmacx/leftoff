@@ -21,6 +21,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/paths"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff-mem/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -44,6 +45,7 @@ Usage:
   leftoff hook <tool> <event>         called by an AI tool's hooks (reads the event on stdin)
   leftoff mcp -tool <tool>            MCP server on stdin/stdout, called by an AI tool
   leftoff bench [-since 72h] [dir]    measure memory injected at session start in Claude Code transcripts
+  leftoff ui                          open the dashboard in your browser
   leftoff db check                    full consistency check (safe while running)
   leftoff db snapshots                list saved snapshots, newest first
   leftoff db backup                   take a snapshot now (leftoff must be stopped)
@@ -98,6 +100,8 @@ func run(args []string, logger *slog.Logger) error {
 		return disconnectCommand(rest[1:])
 	case "bench":
 		return benchCommand(rest[1:])
+	case "ui":
+		return uiCommand(dir)
 	case "version":
 		fmt.Println("leftoff", version)
 		return nil
@@ -177,7 +181,7 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 		return err
 	}
 	httpServer := &http.Server{
-		Handler:           api.New(s, logger, version, ingester.Drain).Handler(),
+		Handler:           api.New(s, logger, version, ingester.Drain, web.Files).Handler(),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,

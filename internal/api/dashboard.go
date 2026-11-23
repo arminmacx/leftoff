@@ -1,0 +1,188 @@
+package api
+
+import (
+	"io/fs"
+	"net/http"
+
+	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/filedesc"
+	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
+	"github.com/arminmacx/leftoff-mem/internal/settings"
+	"github.com/arminmacx/leftoff-mem/internal/store"
+)
+
+// charsPerToken estimates tokens for the preview (about 4 characters each).
+const charsPerToken = 4
+
+// securityHeaders apply to every response: the dashboard loads only its
+// own files and can't be framed by another site.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// uiRoutes serves the dashboard: index.html at "/" and files under /assets/.
+func uiRoutes(mux *http.ServeMux, ui fs.FS) {
+	if ui == nil {
+		return
+	}
+	assets := http.FileServer(http.FS(ui))
+	mux.Handle("GET /assets/", assets)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		data, err := fs.ReadFile(ui, "index.html")
+		if err != nil {
+			http.Error(w, "dashboard missing from this build", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(data)
+	})
+}
+
+func (srv *Server) projects(w http.ResponseWriter, r *http.Request) {
+	srv.catchUp(r)
+	ps, err := srv.store.ListProjects(r.Context(), store.LocalUserID)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": ps})
+}
+
+type preview struct {
+	Tool   string `json:"tool"`
+	Text   string `json:"text"`
+	Chars  int    `json:"chars"`
+	Tokens int    `json:"tokens"`
+}
+
+// project: GET /api/v1/project?key= — detail plus, for each tool, exactly
+// what that tool would be given at its next session start.
+func (srv *Server) project(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "key is required")
+		return
+	}
+	srv.catchUp(r)
+	d, err := srv.store.ProjectInfo(r.Context(), store.LocalUserID, key)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	tools, err := srv.store.ProjectTools(r.Context(), store.LocalUserID, key)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	previews := []preview{}
+	for _, tool := range tools {
+		text, err := srv.store.Resume(r.Context(), store.LocalUserID, store.ResumeOptions{
+			Project: key, Tool: tool, Uncommitted: gitinfo.Uncommitted, Describe: filedesc.Describe,
+		})
+		if err != nil {
+			srv.fail(w, r, err)
+			return
+		}
+		previews = append(previews, preview{Tool: tool, Text: text, Chars: len(text), Tokens: (len(text) + charsPerToken - 1) / charsPerToken})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": d, "previews": previews})
+}
+
+type sharingIn struct {
+	Key    string `json:"key"`
+	Shared bool   `json:"shared"`
+}
+
+func (srv *Server) setSharing(w http.ResponseWriter, r *http.Request) {
+	var in sharingIn
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := srv.store.SetShared(r.Context(), store.LocalUserID, in.Key, in.Shared); err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, in)
+}
+
+func (srv *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	s, err := settings.Load(srv.store.Dir())
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	if s.Ignored == nil {
+		s.Ignored = []string{}
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (srv *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var s settings.Settings
+	if !decode(w, r, &s) {
+		return
+	}
+	if err := settings.Save(srv.store.Dir(), s); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	srv.getSettings(w, r)
+}
+
+func (srv *Server) snapshots(w http.ResponseWriter, r *http.Request) {
+	snaps, err := store.ListBackups(srv.store.Dir())
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	if snaps == nil {
+		snaps = []store.Snapshot{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"snapshots": snaps, "recovery": srv.store.Recovery()})
+}
+
+func (srv *Server) takeSnapshot(w http.ResponseWriter, r *http.Request) {
+	snap, err := srv.store.Backup(r.Context())
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, snap)
+}
+
+// check runs the full consistency check on the live database.
+func (srv *Server) check(w http.ResponseWriter, r *http.Request) {
+	if err := store.Check(r.Context(), srv.store.Dir()); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "details": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+type toolStatus struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Connected bool   `json:"connected"`
+	Where     string `json:"where"`
+	Connect   string `json:"connect"` // command that connects it
+}
+
+func (srv *Server) tools(w http.ResponseWriter, r *http.Request) {
+	path, err := claudecode.SettingsPath()
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tools": []toolStatus{{
+		ID: claudecode.Tool, Name: "Claude Code", Connected: claudecode.Connected(path), Where: path,
+		Connect: "leftoff connect " + claudecode.Tool,
+	}}})
+}

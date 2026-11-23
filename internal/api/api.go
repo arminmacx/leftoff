@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -29,12 +30,13 @@ type Server struct {
 	version string
 	started time.Time
 	drain   func(context.Context) error // ingests waiting events before reads; may be nil
+	ui      fs.FS                       // the dashboard; may be nil
 }
 
 // New returns a server for s. drain, if set, runs before reads so they see
-// events captured a moment ago.
-func New(s *store.Store, logger *slog.Logger, version string, drain func(context.Context) error) *Server {
-	return &Server{store: s, log: logger, version: version, started: time.Now(), drain: drain}
+// events captured a moment ago. ui, if set, is the dashboard served at "/".
+func New(s *store.Store, logger *slog.Logger, version string, drain func(context.Context) error, ui fs.FS) *Server {
+	return &Server{store: s, log: logger, version: version, started: time.Now(), drain: drain, ui: ui}
 }
 
 func (srv *Server) catchUp(r *http.Request) {
@@ -58,7 +60,17 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/search", srv.search)
 	mux.HandleFunc("GET /api/v1/timeline", srv.timeline)
 	mux.HandleFunc("GET /api/v1/resume", srv.resume)
-	return localOnly(mux)
+	mux.HandleFunc("GET /api/v1/projects", srv.projects)
+	mux.HandleFunc("GET /api/v1/project", srv.project)
+	mux.HandleFunc("PATCH /api/v1/project", srv.setSharing)
+	mux.HandleFunc("GET /api/v1/settings", srv.getSettings)
+	mux.HandleFunc("PUT /api/v1/settings", srv.putSettings)
+	mux.HandleFunc("GET /api/v1/snapshots", srv.snapshots)
+	mux.HandleFunc("POST /api/v1/snapshots", srv.takeSnapshot)
+	mux.HandleFunc("POST /api/v1/check", srv.check)
+	mux.HandleFunc("GET /api/v1/tools", srv.tools)
+	uiRoutes(mux, srv.ui)
+	return securityHeaders(localOnly(mux))
 }
 
 // localOnly blocks web pages from talking to the local API: requests must be
@@ -77,7 +89,7 @@ func localOnly(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if r.Method == http.MethodPost || r.Method == http.MethodPatch {
+		if r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut {
 			ct := r.Header.Get("Content-Type")
 			if ct != "application/json" && !strings.HasPrefix(ct, "application/json;") {
 				writeError(w, http.StatusUnsupportedMediaType, "send JSON with Content-Type: application/json")

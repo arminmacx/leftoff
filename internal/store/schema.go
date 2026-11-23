@@ -141,6 +141,13 @@ CREATE INDEX events_by_sig ON events (sig) WHERE sig <> '';
 ALTER TABLE notes ADD COLUMN rule_key TEXT NOT NULL DEFAULT '';
 CREATE INDEX notes_by_rule_key ON notes (user_id, project_id, rule_key) WHERE rule_key <> '';
 `,
+	// 5: per-project sharing between tools (off by default).
+	`
+ALTER TABLE projects ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+CREATE TRIGGER projects_seq AFTER UPDATE ON projects BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+`,
 }
 
 // SchemaVersion is the version this build writes.
