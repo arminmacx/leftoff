@@ -1,0 +1,476 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Limits on note fields (SPEC.md §6.3).
+const (
+	MaxTitleRunes   = 80
+	MaxBodyRunes    = 4000
+	MaxFiles        = 100
+	MaxProjectBytes = 1024
+	MaxToolBytes    = 64
+	MaxSessionBytes = 256
+	MaxBatchIDs     = 100 // most notes fetched in one call
+)
+
+// Search limits.
+const (
+	DefaultSearchLimit = 20
+	MaxSearchLimit     = 100
+)
+
+// Search ranking weights for title, body and files (bm25; higher counts more).
+const (
+	weightTitle = 5.0
+	weightBody  = 1.0
+	weightFiles = 2.0
+)
+
+// NoteTypes are the allowed note types (SPEC.md §6.2).
+var NoteTypes = []string{"progress", "change", "bugfix", "decision", "gotcha", "discovery", "todo", "note"}
+
+// Fixed note sources; rule-made notes use "rule:<name>".
+const (
+	SourceHarvest  = "harvest"
+	SourceExplicit = "explicit"
+	SourcePolish   = "polish"
+	sourceRuleTag  = "rule:"
+)
+
+// ErrNotFound means no note with that ID exists for this user.
+var ErrNotFound = errors.New("note not found")
+
+// ValidationError means the input was rejected; the message says why.
+type ValidationError struct{ Msg string }
+
+func (e *ValidationError) Error() string { return e.Msg }
+
+func invalid(format string, args ...any) error {
+	return &ValidationError{Msg: fmt.Sprintf(format, args...)}
+}
+
+// Note is one stored memory.
+type Note struct {
+	ID         int64     `json:"id"`
+	Project    string    `json:"project"`
+	Tool       string    `json:"tool"`
+	Session    string    `json:"session,omitempty"`
+	Type       string    `json:"type"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body"`
+	Files      []string  `json:"files"`
+	Source     string    `json:"source"`
+	Confidence float64   `json:"confidence"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// NewNote is the input for CreateNote.
+type NewNote struct {
+	Project    string   `json:"project"`
+	Tool       string   `json:"tool"`
+	Session    string   `json:"session"`
+	Type       string   `json:"type"`
+	Title      string   `json:"title"`
+	Body       string   `json:"body"`
+	Files      []string `json:"files"`
+	Source     string   `json:"source"`
+	Confidence *float64 `json:"confidence"` // nil means 1
+}
+
+// NoteUpdate changes only the fields that are set.
+type NoteUpdate struct {
+	Type  *string   `json:"type"`
+	Title *string   `json:"title"`
+	Body  *string   `json:"body"`
+	Files *[]string `json:"files"`
+}
+
+// NormalizeProject turns a project folder path into a stable key.
+func NormalizeProject(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = filepath.ToSlash(filepath.Clean(p))
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	return p
+}
+
+func validType(t string) bool {
+	for _, nt := range NoteTypes {
+		if t == nt {
+			return true
+		}
+	}
+	return false
+}
+
+func validSource(s string) bool {
+	switch s {
+	case SourceHarvest, SourceExplicit, SourcePolish:
+		return true
+	}
+	return strings.HasPrefix(s, sourceRuleTag) && len(s) > len(sourceRuleTag)
+}
+
+func validateTitle(t string) error {
+	if strings.TrimSpace(t) == "" {
+		return invalid("title is required")
+	}
+	if n := utf8.RuneCountInString(t); n > MaxTitleRunes {
+		return invalid("title is %d characters; the limit is %d", n, MaxTitleRunes)
+	}
+	return nil
+}
+
+func validateBody(b string) error {
+	if n := utf8.RuneCountInString(b); n > MaxBodyRunes {
+		return invalid("body is %d characters; the limit is %d", n, MaxBodyRunes)
+	}
+	return nil
+}
+
+func validateFiles(files []string) error {
+	if len(files) > MaxFiles {
+		return invalid("%d files listed; the limit is %d", len(files), MaxFiles)
+	}
+	for _, f := range files {
+		if strings.TrimSpace(f) == "" {
+			return invalid("file paths must not be empty")
+		}
+	}
+	return nil
+}
+
+func encodeFiles(files []string) string {
+	if files == nil {
+		files = []string{}
+	}
+	b, _ := json.Marshal(files) // []string always marshals
+	return string(b)
+}
+
+// CreateNote validates and stores a note.
+func (s *Store) CreateNote(ctx context.Context, userID int64, in NewNote) (Note, error) {
+	project := NormalizeProject(in.Project)
+	switch {
+	case project == "":
+		return Note{}, invalid("project is required")
+	case len(project) > MaxProjectBytes:
+		return Note{}, invalid("project is too long")
+	case strings.TrimSpace(in.Tool) == "":
+		return Note{}, invalid("tool is required")
+	case len(in.Tool) > MaxToolBytes:
+		return Note{}, invalid("tool is too long")
+	case len(in.Session) > MaxSessionBytes:
+		return Note{}, invalid("session is too long")
+	case !validType(in.Type):
+		return Note{}, invalid("type must be one of %s", strings.Join(NoteTypes, ", "))
+	case !validSource(in.Source):
+		return Note{}, invalid("source must be harvest, explicit, polish or rule:<name>")
+	}
+	if err := validateTitle(in.Title); err != nil {
+		return Note{}, err
+	}
+	if err := validateBody(in.Body); err != nil {
+		return Note{}, err
+	}
+	if err := validateFiles(in.Files); err != nil {
+		return Note{}, err
+	}
+	confidence := 1.0
+	if in.Confidence != nil {
+		confidence = *in.Confidence
+		if confidence < 0 || confidence > 1 {
+			return Note{}, invalid("confidence must be between 0 and 1")
+		}
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Note{}, err
+	}
+	defer tx.Rollback()
+
+	projectID, err := ensureProject(ctx, tx, userID, project, now)
+	if err != nil {
+		return Note{}, err
+	}
+	res, err := tx.ExecContext(ctx, `
+INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, confidence, now, now)
+	if err != nil {
+		return Note{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Note{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Note{}, err
+	}
+	s.markDirty()
+	return s.GetNote(ctx, userID, id)
+}
+
+func ensureProject(ctx context.Context, tx *sql.Tx, userID int64, key string, now int64) (int64, error) {
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO projects (user_id, key, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, key) DO NOTHING`,
+		userID, key, path.Base(key), now); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE user_id = ? AND key = ?`, userID, key).Scan(&id)
+	return id, err
+}
+
+const noteColumns = `n.id, p.key, n.tool, n.session, n.type, n.title, n.body, n.files, n.source, n.confidence, n.created_at, n.updated_at`
+
+func scanNote(sc interface{ Scan(...any) error }) (Note, error) {
+	var n Note
+	var files string
+	var created, updated int64
+	if err := sc.Scan(&n.ID, &n.Project, &n.Tool, &n.Session, &n.Type, &n.Title, &n.Body, &files, &n.Source, &n.Confidence, &created, &updated); err != nil {
+		return Note{}, err
+	}
+	if err := json.Unmarshal([]byte(files), &n.Files); err != nil {
+		return Note{}, fmt.Errorf("note %d: bad files list: %w", n.ID, err)
+	}
+	n.CreatedAt = time.UnixMilli(created).UTC()
+	n.UpdatedAt = time.UnixMilli(updated).UTC()
+	return n, nil
+}
+
+// GetNote returns one note.
+func (s *Store) GetNote(ctx context.Context, userID, id int64) (Note, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+noteColumns+` FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.id = ?`,
+		userID, id)
+	n, err := scanNote(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Note{}, ErrNotFound
+	}
+	return n, err
+}
+
+// GetNotes returns the notes that exist among ids, in the order asked.
+func (s *Store) GetNotes(ctx context.Context, userID int64, ids []int64) ([]Note, error) {
+	if len(ids) == 0 {
+		return []Note{}, nil
+	}
+	if len(ids) > MaxBatchIDs {
+		return nil, invalid("%d IDs requested; the limit is %d", len(ids), MaxBatchIDs)
+	}
+	args := []any{userID}
+	marks := make([]string, len(ids))
+	for i, id := range ids {
+		marks[i] = "?"
+		args = append(args, id)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+noteColumns+` FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.id IN (`+strings.Join(marks, ",")+`)`,
+		args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byID := make(map[int64]Note, len(ids))
+	for rows.Next() {
+		n, err := scanNote(rows)
+		if err != nil {
+			return nil, err
+		}
+		byID[n.ID] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Note, 0, len(byID))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if n, ok := byID[id]; ok && !seen[id] {
+			out = append(out, n)
+			seen[id] = true
+		}
+	}
+	return out, nil
+}
+
+// UpdateNote changes the fields set in u.
+func (s *Store) UpdateNote(ctx context.Context, userID, id int64, u NoteUpdate) (Note, error) {
+	sets := []string{}
+	args := []any{}
+	if u.Type != nil {
+		if !validType(*u.Type) {
+			return Note{}, invalid("type must be one of %s", strings.Join(NoteTypes, ", "))
+		}
+		sets, args = append(sets, "type = ?"), append(args, *u.Type)
+	}
+	if u.Title != nil {
+		if err := validateTitle(*u.Title); err != nil {
+			return Note{}, err
+		}
+		sets, args = append(sets, "title = ?"), append(args, *u.Title)
+	}
+	if u.Body != nil {
+		if err := validateBody(*u.Body); err != nil {
+			return Note{}, err
+		}
+		sets, args = append(sets, "body = ?"), append(args, *u.Body)
+	}
+	if u.Files != nil {
+		if err := validateFiles(*u.Files); err != nil {
+			return Note{}, err
+		}
+		sets, args = append(sets, "files = ?"), append(args, encodeFiles(*u.Files))
+	}
+	if len(sets) == 0 {
+		return Note{}, invalid("nothing to change")
+	}
+	sets, args = append(sets, "updated_at = ?"), append(args, time.Now().UTC().UnixMilli())
+	args = append(args, userID, id)
+	res, err := s.db.ExecContext(ctx, `UPDATE notes SET `+strings.Join(sets, ", ")+` WHERE user_id = ? AND id = ?`, args...)
+	if err != nil {
+		return Note{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Note{}, err
+	} else if n == 0 {
+		return Note{}, ErrNotFound
+	}
+	s.markDirty()
+	return s.GetNote(ctx, userID, id)
+}
+
+// DeleteNote removes a note. Its ID is never given to another note.
+func (s *Store) DeleteNote(ctx context.Context, userID, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM notes WHERE user_id = ? AND id = ?`, userID, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	s.markDirty()
+	return nil
+}
+
+// SearchQuery filters notes. Empty Text lists the newest notes.
+type SearchQuery struct {
+	Text    string
+	Project string
+	Type    string
+	Tool    string
+	Limit   int
+}
+
+// SearchHit is one compact result row: enough to decide whether to fetch the note.
+type SearchHit struct {
+	ID        int64     `json:"id"`
+	Project   string    `json:"project"`
+	Tool      string    `json:"tool"`
+	Type      string    `json:"type"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ftsQuery turns free text into a safe FTS5 query: every word must match,
+// and the last word also matches as a prefix (search as you type).
+func ftsQuery(text string) string {
+	words := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	})
+	for i, w := range words {
+		words[i] = `"` + w + `"`
+		if i == len(words)-1 {
+			words[i] += "*"
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// Search finds notes by keywords and filters.
+func (s *Store) Search(ctx context.Context, userID int64, q SearchQuery) ([]SearchHit, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = DefaultSearchLimit
+	}
+	if limit > MaxSearchLimit {
+		limit = MaxSearchLimit
+	}
+	if q.Type != "" && !validType(q.Type) {
+		return nil, invalid("type must be one of %s", strings.Join(NoteTypes, ", "))
+	}
+
+	var sb strings.Builder
+	args := []any{}
+	match := ftsQuery(q.Text)
+	if match != "" {
+		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at
+FROM notes_fts f JOIN notes n ON n.id = f.rowid JOIN projects p ON p.id = n.project_id
+WHERE notes_fts MATCH ? AND n.user_id = ?`)
+		args = append(args, match, userID)
+	} else {
+		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at
+FROM notes n JOIN projects p ON p.id = n.project_id
+WHERE n.user_id = ?`)
+		args = append(args, userID)
+	}
+	if q.Project != "" {
+		sb.WriteString(` AND p.key = ?`)
+		args = append(args, NormalizeProject(q.Project))
+	}
+	if q.Type != "" {
+		sb.WriteString(` AND n.type = ?`)
+		args = append(args, q.Type)
+	}
+	if q.Tool != "" {
+		sb.WriteString(` AND n.tool = ?`)
+		args = append(args, q.Tool)
+	}
+	if match != "" {
+		fmt.Fprintf(&sb, ` ORDER BY bm25(notes_fts, %g, %g, %g), n.created_at DESC`, weightTitle, weightBody, weightFiles)
+	} else {
+		sb.WriteString(` ORDER BY n.created_at DESC, n.id DESC`)
+	}
+	sb.WriteString(` LIMIT ?`)
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hits := []SearchHit{}
+	for rows.Next() {
+		var h SearchHit
+		var created int64
+		if err := rows.Scan(&h.ID, &h.Project, &h.Tool, &h.Type, &h.Title, &created); err != nil {
+			return nil, err
+		}
+		h.CreatedAt = time.UnixMilli(created).UTC()
+		hits = append(hits, h)
+	}
+	return hits, rows.Err()
+}

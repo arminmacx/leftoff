@@ -1,0 +1,258 @@
+// Package api serves the store over HTTP as JSON under /api/v1.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/arminmacx/leftoff-mem/internal/store"
+)
+
+// MaxBodyBytes caps request bodies.
+const MaxBodyBytes = 1 << 20
+
+// Server exposes one store.
+type Server struct {
+	store   *store.Store
+	log     *slog.Logger
+	version string
+	started time.Time
+}
+
+// New returns a server for s.
+func New(s *store.Store, logger *slog.Logger, version string) *Server {
+	return &Server{store: s, log: logger, version: version, started: time.Now()}
+}
+
+// Handler returns the HTTP routes, guarded for local-only use.
+func (srv *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", srv.health)
+	mux.HandleFunc("POST /api/v1/notes", srv.createNote)
+	mux.HandleFunc("GET /api/v1/notes", srv.getNotes)
+	mux.HandleFunc("GET /api/v1/notes/{id}", srv.getNote)
+	mux.HandleFunc("PATCH /api/v1/notes/{id}", srv.updateNote)
+	mux.HandleFunc("DELETE /api/v1/notes/{id}", srv.deleteNote)
+	mux.HandleFunc("GET /api/v1/search", srv.search)
+	return localOnly(mux)
+}
+
+// localOnly blocks web pages from talking to the local API: requests must be
+// addressed to a loopback name (stops DNS rebinding), cross-site browser
+// requests are refused, and writes must be JSON (stops plain form posts).
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			writeError(w, http.StatusForbidden, "requests must be addressed to localhost")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host != r.Host {
+				writeError(w, http.StatusForbidden, "cross-site requests are not allowed")
+				return
+			}
+		}
+		if r.Method == http.MethodPost || r.Method == http.MethodPatch {
+			ct := r.Header.Get("Content-Type")
+			if ct != "application/json" && !strings.HasPrefix(ct, "application/json;") {
+				writeError(w, http.StatusUnsupportedMediaType, "send JSON with Content-Type: application/json")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+type errorBody struct {
+	Error string `json:"error"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, errorBody{Error: msg})
+}
+
+// fail maps store errors to HTTP answers; unexpected errors are logged and
+// reported without internal details.
+func (srv *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var ve *store.ValidationError
+	switch {
+	case errors.As(err, &ve):
+		writeError(w, http.StatusBadRequest, ve.Msg)
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	default:
+		srv.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error; see the leftoff log")
+	}
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "note ID must be a positive number")
+		return 0, false
+	}
+	return id, true
+}
+
+type healthBody struct {
+	Status        string          `json:"status"`
+	Version       string          `json:"version"`
+	Schema        int             `json:"schema"`
+	UptimeSeconds int64           `json:"uptime_seconds"`
+	LastSnapshot  *store.Snapshot `json:"last_snapshot"`
+	Recovery      *store.Recovery `json:"recovery,omitempty"`
+}
+
+func (srv *Server) health(w http.ResponseWriter, r *http.Request) {
+	body := healthBody{
+		Status:        "ok",
+		Version:       srv.version,
+		Schema:        store.SchemaVersion(),
+		UptimeSeconds: int64(time.Since(srv.started).Seconds()),
+	}
+	if snaps, err := store.ListBackups(srv.store.Dir()); err == nil && len(snaps) > 0 {
+		body.LastSnapshot = &snaps[0]
+	}
+	if rec := srv.store.Recovery(); rec.Happened {
+		body.Recovery = &rec
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (srv *Server) createNote(w http.ResponseWriter, r *http.Request) {
+	var in store.NewNote
+	if !decode(w, r, &in) {
+		return
+	}
+	n, err := srv.store.CreateNote(r.Context(), store.LocalUserID, in)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, n)
+}
+
+func (srv *Server) getNote(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	n, err := srv.store.GetNote(r.Context(), store.LocalUserID, id)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
+}
+
+// getNotes returns several notes: GET /api/v1/notes?ids=3,1,2
+func (srv *Server) getNotes(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Query().Get("ids")
+	if raw == "" {
+		writeError(w, http.StatusBadRequest, "ids is required, e.g. ?ids=3,1,2")
+		return
+	}
+	var ids []int64
+	for _, part := range strings.Split(raw, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "ids must be positive numbers separated by commas")
+			return
+		}
+		ids = append(ids, id)
+	}
+	notes, err := srv.store.GetNotes(r.Context(), store.LocalUserID, ids)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"notes": notes})
+}
+
+func (srv *Server) updateNote(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var u store.NoteUpdate
+	if !decode(w, r, &u) {
+		return
+	}
+	n, err := srv.store.UpdateNote(r.Context(), store.LocalUserID, id, u)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
+}
+
+func (srv *Server) deleteNote(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := srv.store.DeleteNote(r.Context(), store.LocalUserID, id); err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// search: GET /api/v1/search?q=&project=&type=&tool=&limit=
+func (srv *Server) search(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	sq := store.SearchQuery{Text: q.Get("q"), Project: q.Get("project"), Type: q.Get("type"), Tool: q.Get("tool")}
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive number")
+			return
+		}
+		sq.Limit = n
+	}
+	hits, err := srv.store.Search(r.Context(), store.LocalUserID, sq)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": hits})
+}
