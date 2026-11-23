@@ -1,0 +1,16 @@
+# Docs and notes stay local (README is the only exception)
+*.md
+!README.md
+
+# Build output
+/bin/
+/dist/
+*.exe
+node_modules/
+web/dist/
+
+# Local data and secrets
+*.db
+*.db-*
+.env
+.env.*
