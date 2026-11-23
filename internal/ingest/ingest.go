@@ -4,6 +4,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/deps"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
+	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
@@ -62,6 +64,11 @@ func (in *Ingester) Drain(ctx context.Context) error {
 	} else if len(dropped) > 0 {
 		in.log.Error("spool over its size cap; oldest captured events dropped", "batches", dropped)
 	}
+	prefs, err := settings.Load(in.store.Dir())
+	if err != nil {
+		// Can't tell which folders are private: keep everything waiting.
+		return fmt.Errorf("settings unreadable, ingestion paused: %w", err)
+	}
 	batches, err := in.spool.Claim(ctx)
 	if err != nil {
 		return err
@@ -72,9 +79,15 @@ func (in *Ingester) Drain(ctx context.Context) error {
 			in.log.Error("reading spool batch; will retry", "batch", b.Name, "err", err)
 			continue
 		}
-		for i := range evs {
-			enrich(&evs[i], time.Now())
+		kept := evs[:0]
+		for _, e := range evs {
+			if prefs.IsIgnored(e.Project) {
+				continue // the folder became private after this was captured
+			}
+			enrich(&e, time.Now())
+			kept = append(kept, e)
 		}
+		evs = kept
 		res, err := in.store.IngestBatch(ctx, store.LocalUserID, b.Name, evs, skipped)
 		if err != nil {
 			in.log.Error("ingesting spool batch; will retry", "batch", b.Name, "err", err)

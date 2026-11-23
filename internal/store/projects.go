@@ -45,17 +45,26 @@ type ProjectDetail struct {
 
 // ListProjects returns the user's projects, most recently active first.
 func (s *Store) ListProjects(ctx context.Context, userID int64) ([]ProjectSummary, error) {
+	return s.projectRows(ctx, userID, "")
+}
+
+// projectRows lists projects (or the one with key, if set), newest
+// activity first; ordering happens before the limit.
+func (s *Store) projectRows(ctx context.Context, userID int64, key string) ([]ProjectSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT p.key, p.name, p.shared, p.created_at,
-       (SELECT count(*) FROM notes n WHERE n.project_id = p.id),
-       (SELECT count(*) FROM sessions s WHERE s.project_id = p.id),
-       coalesce((SELECT max(s.last_at) FROM sessions s WHERE s.project_id = p.id), 0),
-       coalesce((SELECT max(n.updated_at) FROM notes n WHERE n.project_id = p.id), 0),
-       coalesce((SELECT group_concat(tool, ',') FROM (
-           SELECT DISTINCT tool FROM sessions s WHERE s.project_id = p.id
-           UNION SELECT DISTINCT tool FROM notes n WHERE n.project_id = p.id LIMIT ?)), '')
-FROM projects p WHERE p.user_id = ?
-LIMIT ?`, maxToolsListedPer, userID, MaxProjects)
+SELECT key, name, shared, created_at, notes, sessions, sess_at, note_at, tools FROM (
+  SELECT p.key, p.name, p.shared, p.created_at,
+         (SELECT count(*) FROM notes n WHERE n.project_id = p.id) AS notes,
+         (SELECT count(*) FROM sessions s WHERE s.project_id = p.id) AS sessions,
+         coalesce((SELECT max(s.last_at) FROM sessions s WHERE s.project_id = p.id), 0) AS sess_at,
+         coalesce((SELECT max(n.updated_at) FROM notes n WHERE n.project_id = p.id), 0) AS note_at,
+         coalesce((SELECT group_concat(tool, ',') FROM (
+             SELECT DISTINCT tool FROM sessions s WHERE s.project_id = p.id
+             UNION SELECT DISTINCT tool FROM notes n WHERE n.project_id = p.id LIMIT ?)), '') AS tools
+  FROM projects p WHERE p.user_id = ? AND (? = '' OR p.key = ?)
+)
+ORDER BY max(created_at, sess_at, note_at) DESC, key
+LIMIT ?`, maxToolsListedPer, userID, key, key, MaxProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -83,31 +92,21 @@ LIMIT ?`, maxToolsListedPer, userID, MaxProjects)
 		}
 		out = append(out, p)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].LastAt.After(out[j].LastAt) })
-	return out, nil
+	return out, rows.Err()
 }
 
 // ProjectInfo returns the detail of one project.
 func (s *Store) ProjectInfo(ctx context.Context, userID int64, key string) (ProjectDetail, error) {
 	key = NormalizeProject(key)
-	all, err := s.ListProjects(ctx, userID)
+	one, err := s.projectRows(ctx, userID, key)
 	if err != nil {
 		return ProjectDetail{}, err
 	}
-	var d ProjectDetail
-	found := false
-	for _, p := range all {
-		if p.Key == key {
-			d.ProjectSummary, found = p, true
-			break
-		}
-	}
-	if !found {
+	if len(one) == 0 {
 		return ProjectDetail{}, ErrNotFound
 	}
+	var d ProjectDetail
+	d.ProjectSummary = one[0]
 	d.TypeCounts = map[string]int{}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT n.type, count(*) FROM notes n JOIN projects p ON p.id = n.project_id

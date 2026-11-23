@@ -196,6 +196,13 @@ func (srv *Server) createNote(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if private, err := srv.isPrivate(in.Project); err != nil {
+		srv.fail(w, r, err)
+		return
+	} else if private {
+		writeError(w, http.StatusForbidden, "this folder is private: leftoff records nothing there (see Settings)")
+		return
+	}
 	n, err := srv.store.CreateNote(r.Context(), store.LocalUserID, in)
 	if err != nil {
 		srv.fail(w, r, err)
@@ -282,6 +289,14 @@ func (srv *Server) search(w http.ResponseWriter, r *http.Request) {
 		}
 		sq.Limit = n
 	}
+	if o := q.Get("offset"); o != "" {
+		n, err := strconv.Atoi(o)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "offset must be a number of 0 or more")
+			return
+		}
+		sq.Offset = n
+	}
 	srv.catchUp(r)
 	hits, err := srv.store.Search(r.Context(), store.LocalUserID, sq)
 	if err != nil {
@@ -337,6 +352,13 @@ func (srv *Server) resume(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("project") == "" || q.Get("tool") == "" {
 		writeError(w, http.StatusBadRequest, "project and tool are required")
+		return
+	}
+	if private, err := srv.isPrivate(q.Get("project")); err != nil {
+		srv.fail(w, r, err)
+		return
+	} else if private {
+		writeJSON(w, http.StatusOK, map[string]string{"text": ""})
 		return
 	}
 	srv.catchUp(r)

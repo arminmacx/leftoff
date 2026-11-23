@@ -23,4 +23,13 @@ func TestRoundTripAndIgnore(t *testing.T) {
 	if err := Save(d, Settings{Ignored: []string{"relative/path"}}); err == nil {
 		t.Error("relative path accepted")
 	}
+	if err := Save(d, Settings{Ignored: []string{"/"}}); err == nil {
+		t.Error("root accepted")
+	}
+	// Different spellings of the same folder match.
+	Save(d, Settings{Ignored: []string{"/home/u//secret/."}})
+	s, _ = Load(d)
+	if !s.IsIgnored("/home/u/secret/api") || !s.IsIgnored("/home/u/./secret") || s.IsIgnored("/home/u/secretive") {
+		t.Errorf("normalization: %+v", s.Ignored)
+	}
 }

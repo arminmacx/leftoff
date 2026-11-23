@@ -52,9 +52,11 @@ func runHook(dir string, args []string) error {
 	events := in.Events(os.Getenv("CLAUDE_PROJECT_DIR"), time.Now())
 	prefs, err := settings.Load(dir)
 	if err != nil {
-		logHookError(dir, args, err) // broken settings never stop capture
+		// The private-folder list can't be read, so nothing is recorded
+		// until the settings file is fixed (the dashboard can save over it).
+		return fmt.Errorf("settings unreadable, nothing recorded: %w", err)
 	}
-	if len(events) > 0 && prefs.IsIgnored(store.NormalizeProject(events[0].Project)) {
+	if len(events) > 0 && (prefs.IsIgnored(events[0].Project) || prefs.IsIgnored(in.Cwd)) {
 		return nil // the user chose not to record this folder
 	}
 

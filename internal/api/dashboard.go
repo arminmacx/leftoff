@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"io/fs"
 	"net/http"
 
@@ -113,16 +114,33 @@ func (srv *Server) setSharing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, in)
 }
 
-func (srv *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+// isPrivate reports whether a folder is one the user asked never to record.
+// Unreadable settings count as private: the list can't be checked.
+func (srv *Server) isPrivate(dir string) (bool, error) {
 	s, err := settings.Load(srv.store.Dir())
 	if err != nil {
-		srv.fail(w, r, err)
-		return
+		return true, nil
 	}
-	if s.Ignored == nil {
-		s.Ignored = []string{}
+	return s.IsIgnored(dir), nil
+}
+
+type settingsOut struct {
+	settings.Settings
+	Warning string `json:"warning,omitempty"`
+}
+
+// getSettings returns the settings. A broken settings file returns the
+// defaults plus a warning, so the dashboard can still save over it.
+func (srv *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	s, err := settings.Load(srv.store.Dir())
+	out := settingsOut{Settings: s}
+	if err != nil {
+		out = settingsOut{Warning: "The settings file couldn't be read, so nothing is being recorded. Saving any setting here replaces it. (" + err.Error() + ")"}
 	}
-	writeJSON(w, http.StatusOK, s)
+	if out.Ignored == nil {
+		out.Ignored = []string{}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (srv *Server) putSettings(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +149,12 @@ func (srv *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := settings.Save(srv.store.Dir(), s); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		var ve *settings.ValidationError
+		if errors.As(err, &ve) {
+			writeError(w, http.StatusBadRequest, ve.Msg)
+			return
+		}
+		srv.fail(w, r, err)
 		return
 	}
 	srv.getSettings(w, r)

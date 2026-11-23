@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -135,5 +137,56 @@ func TestSettingsSnapshotsCheckTools(t *testing.T) {
 	}
 	if w := do(t, h, "GET", "/api/v1/tools", ""); !strings.Contains(w.Body.String(), `"id":"claude-code"`) {
 		t.Fatalf("tools: %s", w.Body)
+	}
+}
+
+func TestPrivateFoldersAtEveryEntry(t *testing.T) {
+	h, s := newDashboard(t)
+	seed(t, s)
+	if w := do(t, h, "PUT", "/api/v1/settings", `{"ignored_projects":["/p/app"]}`); w.Code != 200 {
+		t.Fatalf("settings: %d", w.Code)
+	}
+	if w := do(t, h, "POST", "/api/v1/notes", `{"project":"/p/app/sub","tool":"t","type":"note","title":"x","source":"explicit"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("note saved in a private folder: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/api/v1/resume?project=/p/app&tool=claude-code", ""); !strings.Contains(w.Body.String(), `"text":""`) {
+		t.Fatalf("resume served for a private folder: %s", w.Body)
+	}
+	// A broken settings file: treated as private everywhere, page still loads.
+	os.WriteFile(filepath.Join(s.Dir(), "settings.json"), []byte("{broken"), 0o600)
+	if w := do(t, h, "POST", "/api/v1/notes", `{"project":"/other","tool":"t","type":"note","title":"x","source":"explicit"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("note saved while settings were unreadable: %d", w.Code)
+	}
+	w := do(t, h, "GET", "/api/v1/settings", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "couldn't be read") {
+		t.Fatalf("settings page with broken file: %d %s", w.Code, w.Body)
+	}
+	if w := do(t, h, "PUT", "/api/v1/settings", `{"ignored_projects":[]}`); w.Code != 200 {
+		t.Fatalf("saving over a broken file: %d", w.Code)
+	}
+}
+
+func TestSearchOffsetAndProjectOrder(t *testing.T) {
+	h, s := newDashboard(t)
+	for i := 0; i < 5; i++ {
+		s.CreateNote(context.Background(), store.LocalUserID, store.NewNote{Project: "/old", Tool: "t", Type: "note", Title: "n" + string(rune('a'+i)), Source: store.SourceExplicit})
+	}
+	s.CreateNote(context.Background(), store.LocalUserID, store.NewNote{Project: "/new", Tool: "t", Type: "note", Title: "fresh", Source: store.SourceExplicit})
+	var page struct {
+		Results []store.SearchHit `json:"results"`
+	}
+	json.Unmarshal(do(t, h, "GET", "/api/v1/search?project=/old&limit=3&offset=3", "").Body.Bytes(), &page)
+	if len(page.Results) != 2 {
+		t.Fatalf("second page: %d", len(page.Results))
+	}
+	if w := do(t, h, "GET", "/api/v1/search?offset=-1", ""); w.Code != 400 {
+		t.Fatalf("negative offset: %d", w.Code)
+	}
+	var list struct {
+		Projects []store.ProjectSummary `json:"projects"`
+	}
+	json.Unmarshal(do(t, h, "GET", "/api/v1/projects", "").Body.Bytes(), &list)
+	if len(list.Projects) != 2 || list.Projects[0].Key != "/new" {
+		t.Fatalf("newest project not first: %+v", list.Projects)
 	}
 }

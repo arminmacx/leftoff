@@ -4,6 +4,15 @@
 const $ = (sel) => document.querySelector(sel);
 const main = $("#main");
 
+// Limits and timings (the server caps page size at 100).
+const SEARCH_LIMIT = 50;        // results shown for a search
+const PAGE_SIZE = 100;          // notes per page on a project page
+const LATEST_NOTES = 8;         // latest notes on the home page
+const RECENT_PROJECTS = 6;      // project cards on the home page
+const SEARCH_DEBOUNCE_MS = 120; // wait after typing before searching
+const TOAST_MS = 2600;
+const TOAST_ERROR_MS = 6000;
+
 // ---------- tiny DOM builder ----------
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -132,7 +141,7 @@ async function api(path, opts = {}) {
 function toast(msg, isError) {
   const t = h("div", { class: "toast" + (isError ? " err" : "") }, icon(isError ? "alert" : "check"), msg);
   $("#toasts").append(t);
-  setTimeout(() => t.remove(), isError ? 6000 : 2600);
+  setTimeout(() => t.remove(), isError ? TOAST_ERROR_MS : TOAST_MS);
 }
 function confirmDialog(title, text, okLabel) {
   const dlg = $("#confirm");
@@ -252,7 +261,7 @@ async function searchView(params) {
     if (!active) return;
     ctrl?.abort();
     ctrl = new AbortController();
-    const p = new URLSearchParams({ limit: "50" });
+    const p = new URLSearchParams({ limit: String(SEARCH_LIMIT) });
     if (q) p.set("q", q);
     if (type) p.set("type", type);
     try {
@@ -266,7 +275,7 @@ async function searchView(params) {
         return;
       }
       const list = h("div", { class: "list", role: "listbox", "aria-label": "Results" }, hits.map((n) => noteItem(n)));
-      results.replaceChildren(h("p", { class: "muted small", style: "margin-bottom: 8px" }, plural(hits.length, "note", "notes") + (hits.length === 50 ? " (first 50)" : "")), list);
+      results.replaceChildren(h("p", { class: "muted small", style: "margin-bottom: 8px" }, plural(hits.length, "note", "notes") + (hits.length === SEARCH_LIMIT ? ` (best ${SEARCH_LIMIT} — add words to narrow it down)` : "")), list);
     } catch (e) {
       if (e.name !== "AbortError") results.replaceChildren(errorView(e));
     }
@@ -275,7 +284,7 @@ async function searchView(params) {
   input.addEventListener("input", () => {
     q = input.value;
     clearTimeout(timer);
-    timer = setTimeout(() => { sync(); run(); }, 120);
+    timer = setTimeout(() => { sync(); run(); }, SEARCH_DEBOUNCE_MS);
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { input.value = q = ""; sync(); run(); }
@@ -297,12 +306,12 @@ async function searchView(params) {
   // Default content: recent projects and latest notes.
   home.replaceChildren(skeleton(3));
   try {
-    const [{ projects }, { results: latest }] = await Promise.all([api("/projects"), api("/search?limit=8")]);
+    const [{ projects }, { results: latest }] = await Promise.all([api("/projects"), api("/search?limit=" + LATEST_NOTES)]);
     if (!projects.length) { home.replaceChildren(noProjectsYet()); return; }
     home.replaceChildren(
       h("section", {},
         h("div", { class: "section-title" }, h("h2", {}, "Recent projects"), h("a", { class: "muted small", href: "#/projects" }, "All projects")),
-        h("div", { class: "grid" }, projects.slice(0, 6).map(projectCard))),
+        h("div", { class: "grid" }, projects.slice(0, RECENT_PROJECTS).map(projectCard))),
       latest.length ? h("section", {},
         h("div", { class: "section-title" }, h("h2", {}, "Latest notes")),
         h("div", { class: "list" }, latest.map((n) => noteItem(n)))) : null);
@@ -358,19 +367,33 @@ async function projectView(key) {
     h("button", { class: "chip", type: "button", "aria-pressed": String(type === ""), onclick: () => { type = ""; drawChips(); loadNotes(); } }, "All", h("span", { class: "n" }, p.notes)),
     ...TYPES.filter((t) => p.type_counts[t]).map((t) => h("button", { class: "chip", type: "button", "aria-pressed": String(type === t), style: typeColor(t), onclick: () => { type = t; drawChips(); loadNotes(); } },
       icon(t), TYPE_LABEL[t], h("span", { class: "n" }, p.type_counts[t]))));
+  // Notes by day, a page at a time.
   async function loadNotes() {
-    const q = new URLSearchParams({ project: p.key, limit: "100" });
-    if (type) q.set("type", type);
-    const { results } = await api("/search?" + q);
-    if (!results.length) { list.replaceChildren(h("p", { class: "muted" }, "No notes here yet.")); return; }
     const box = h("div", { class: "list" });
-    let day = "";
-    for (const n of results) {
-      const d = dayLabel(n.created_at);
-      if (d !== day) { day = d; box.append(h("div", { class: "day" }, d)); }
-      box.append(noteItem(n, { showProject: false }));
+    const more = h("button", { class: "btn", type: "button", style: "margin-top: 12px" }, "Show older notes");
+    let offset = 0, day = "";
+    async function page() {
+      more.disabled = true;
+      const q = new URLSearchParams({ project: p.key, limit: String(PAGE_SIZE), offset: String(offset) });
+      if (type) q.set("type", type);
+      try {
+        const { results } = await api("/search?" + q);
+        if (!results.length && offset === 0) { list.replaceChildren(h("p", { class: "muted" }, "No notes here yet.")); return; }
+        for (const n of results) {
+          const d = dayLabel(n.created_at);
+          if (d !== day) { day = d; box.append(h("div", { class: "day" }, d)); }
+          box.append(noteItem(n, { showProject: false }));
+        }
+        offset += results.length;
+        more.hidden = results.length < PAGE_SIZE;
+        more.disabled = false;
+      } catch (e) {
+        list.replaceChildren(errorView(e));
+      }
     }
-    list.replaceChildren(box);
+    more.addEventListener("click", page);
+    list.replaceChildren(box, more);
+    await page();
   }
 
   main.replaceChildren(h("div", { class: "stack fade-in" },
@@ -491,6 +514,8 @@ async function noteView(id) {
 async function settingsView() {
   main.replaceChildren(skeleton());
   let [prefs, snaps, { tools }, health] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health")]);
+  const settingsWarning = prefs.warning;
+  delete prefs.warning;
 
   async function savePrefs(next, msg) {
     try { prefs = await api("/settings", { method: "PUT", body: next }); toast(msg); return true; }
@@ -563,6 +588,7 @@ async function settingsView() {
 
   main.replaceChildren(h("div", { class: "stack fade-in" },
     h("div", { class: "page-head" }, h("h1", {}, "Settings"), h("p", { class: "sub" }, "Changes are saved as soon as you make them.")),
+    settingsWarning ? h("div", { class: "notice" }, icon("alert"), h("div", {}, settingsWarning)) : null,
     h("section", { class: "card" },
       h("div", { class: "switch-row" },
         h("div", { class: "txt" }, h("strong", { id: "line-label" }, "Show a short line after each task"),

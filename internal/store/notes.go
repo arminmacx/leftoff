@@ -404,6 +404,7 @@ type SearchQuery struct {
 	Type    string
 	Tool    string
 	Limit   int
+	Offset  int // results to skip, for "show more"
 }
 
 // SearchHit is one compact result row: enough to decide whether to fetch the note.
@@ -475,8 +476,11 @@ WHERE n.user_id = ?`)
 	} else {
 		sb.WriteString(` ORDER BY n.created_at DESC, n.id DESC`)
 	}
-	sb.WriteString(` LIMIT ?`)
-	args = append(args, limit)
+	sb.WriteString(` LIMIT ? OFFSET ?`)
+	if q.Offset < 0 {
+		return nil, invalid("offset must be 0 or more")
+	}
+	args = append(args, limit, q.Offset)
 
 	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
 	if err != nil {

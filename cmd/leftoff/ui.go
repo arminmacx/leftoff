@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"runtime"
 	"time"
@@ -20,6 +21,13 @@ func uiCommand(dir string) error {
 		return err
 	}
 	url := "http://" + addr + "/"
+	// A helper from before the dashboard existed answers "/" with 404.
+	if resp, err := http.Get(url); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("the leftoff helper running at %s is older than this leftoff and has no dashboard; stop it (it restarts on the next AI session) and run leftoff ui again", addr)
+		}
+	}
 	fmt.Println("leftoff dashboard:", url)
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

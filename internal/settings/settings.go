@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -68,19 +69,40 @@ func Save(dataDir string, s Settings) error {
 	return nil
 }
 
+// ValidationError means the settings were refused; the message says why.
+type ValidationError struct{ Msg string }
+
+func (e *ValidationError) Error() string { return e.Msg }
+
+// cleanPath normalizes a folder the same way project keys are normalized.
+func cleanPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
+}
+
+func isAbs(p string) bool {
+	return strings.HasPrefix(p, "/") || (len(p) >= 3 && p[1] == ':' && p[2] == '/')
+}
+
 func (s Settings) normalized() (Settings, error) {
 	if len(s.Ignored) > MaxIgnored {
-		return s, fmt.Errorf("at most %d ignored folders", MaxIgnored)
+		return s, &ValidationError{fmt.Sprintf("at most %d ignored folders", MaxIgnored)}
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, p := range s.Ignored {
-		p = strings.TrimRight(filepath.ToSlash(strings.TrimSpace(p)), "/")
+	for _, raw := range s.Ignored {
+		p := cleanPath(raw)
 		if p == "" {
 			continue
 		}
-		if !strings.HasPrefix(p, "/") && !(len(p) >= 2 && p[1] == ':') {
-			return s, fmt.Errorf("%q is not a full folder path", p)
+		if !isAbs(p) {
+			return s, &ValidationError{fmt.Sprintf("%q is not a full folder path", strings.TrimSpace(raw))}
+		}
+		if p == "/" || (len(p) == 3 && p[1] == ':') {
+			return s, &ValidationError{"ignoring a whole drive would stop all recording; disconnect the tool instead"}
 		}
 		if !seen[p] {
 			seen[p] = true
@@ -91,11 +113,21 @@ func (s Settings) normalized() (Settings, error) {
 	return s, nil
 }
 
-// IsIgnored reports whether project (a normalized key) is inside an
-// ignored folder.
-func (s Settings) IsIgnored(project string) bool {
+// IsIgnored reports whether a folder is an ignored folder or inside one.
+// Paths are compared case-insensitively on Windows.
+func (s Settings) IsIgnored(dir string) bool {
+	d := cleanPath(dir)
+	if d == "" {
+		return false
+	}
+	fold := runtime.GOOS == "windows"
 	for _, p := range s.Ignored {
-		if project == p || strings.HasPrefix(project, p+"/") {
+		p = cleanPath(p)
+		a, b := d, p
+		if fold {
+			a, b = strings.ToLower(a), strings.ToLower(b)
+		}
+		if a == b || strings.HasPrefix(a, b+"/") {
 			return true
 		}
 	}

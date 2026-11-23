@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
@@ -92,5 +93,25 @@ func TestEnrichOnlyFreshEndOfTurnEvents(t *testing.T) {
 	enrich(&prompt, now)
 	if prompt.Changed != nil {
 		t.Fatal("a prompt was enriched")
+	}
+}
+
+func TestIngestDropsPrivateFolders(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	sp, _ := spool.Open(dir)
+	s, err := store.Open(ctx, store.Options{Dir: dir, Logger: quiet()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sp.Append(ctx, turn("s1", "Captured before the folder became private")...)
+	settings.Save(dir, settings.Settings{Ignored: []string{"/p"}})
+	in := New(s, sp, quiet(), time.Hour)
+	if err := in.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s); got != 0 {
+		t.Fatalf("%d notes from a private folder", got)
 	}
 }

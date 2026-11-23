@@ -86,7 +86,7 @@ func TestResumeExclude(t *testing.T) {
 
 func TestSavedLine(t *testing.T) {
 	b, _ := SavedLine("Fixed the login loop")
-	if string(b) != `{"systemMessage":"leftoff · saved: Fixed the login loop"}` {
+	if string(b) != `{"systemMessage":"\u001b[32m◆ leftoff\u001b[0m · saved: Fixed the login loop"}` {
 		t.Errorf("SavedLine = %s", b)
 	}
 }

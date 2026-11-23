@@ -50,11 +50,50 @@ func TestHookSkipsPrivateFolders(t *testing.T) {
 func TestSavedLineCanBeHidden(t *testing.T) {
 	dir := t.TempDir()
 	stop := `{"session_id":"s","cwd":"/home/u/app","last_assistant_message":"Moved the cache into its own package."}`
-	if out := runHookWith(t, dir, "Stop", stop); !strings.Contains(out, "leftoff · saved: Moved the cache") {
+	if out := runHookWith(t, dir, "Stop", stop); !strings.Contains(out, "leftoff\\u001b[0m · saved: Moved the cache") {
 		t.Fatalf("saved line missing: %q", out)
 	}
 	settings.Save(dir, settings.Settings{HideSavedLine: true})
 	if out := runHookWith(t, dir, "Stop", stop); out != "" {
 		t.Fatalf("saved line shown although hidden: %q", out)
+	}
+}
+
+func TestUnreadableSettingsRecordNothing(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, settings.FileName), []byte("{not json"), 0o600)
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	t.Setenv("LEFTOFF_ADDR", strings.TrimPrefix(srv.URL, "http://"))
+	in, _ := os.CreateTemp(t.TempDir(), "in")
+	in.WriteString(`{"session_id":"s","cwd":"/home/u/app","prompt":"anything"}`)
+	in.Seek(0, 0)
+	old := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = old }()
+	if err := runHook(dir, []string{"claude-code", "UserPromptSubmit"}); err == nil {
+		t.Fatal("hook ignored unreadable settings")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "spool", "active.jsonl")); err == nil {
+		t.Fatal("events recorded while the private-folder list was unreadable")
+	}
+}
+
+func TestPrivateSubfolderViaCwd(t *testing.T) {
+	dir := t.TempDir()
+	settings.Save(dir, settings.Settings{Ignored: []string{"/home/u/mono/client-secret"}})
+	t.Setenv("CLAUDE_PROJECT_DIR", "/home/u/mono")
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	t.Setenv("LEFTOFF_ADDR", strings.TrimPrefix(srv.URL, "http://"))
+	in, _ := os.CreateTemp(t.TempDir(), "in")
+	in.WriteString(`{"session_id":"s","cwd":"/home/u/mono/client-secret","prompt":"client data"}`)
+	in.Seek(0, 0)
+	old := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = old }()
+	runHook(dir, []string{"claude-code", "UserPromptSubmit"})
+	if data, err := os.ReadFile(filepath.Join(dir, "spool", "active.jsonl")); err == nil && strings.Contains(string(data), "client data") {
+		t.Fatal("work inside a private subfolder was recorded")
 	}
 }
