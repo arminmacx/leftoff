@@ -43,6 +43,16 @@ type Event struct {
 	// when the agent finished a turn. It catches edits made through shell
 	// commands, which file_edit events don't see.
 	Changed []ChangedFile `json:"changed,omitempty"`
+
+	// Deps lists dependencies added to package manifests that are
+	// uncommitted at the end of a turn.
+	Deps []Dependency `json:"deps,omitempty"`
+}
+
+// Dependency is one package added to a manifest.
+type Dependency struct {
+	Manifest string `json:"manifest"` // absolute path
+	Name     string `json:"name"`
 }
 
 // ChangedFile is one uncommitted file seen at the end of a turn.

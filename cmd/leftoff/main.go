@@ -43,6 +43,7 @@ Usage:
   leftoff disconnect claude-code      remove them again
   leftoff hook <tool> <event>         called by an AI tool's hooks (reads the event on stdin)
   leftoff mcp -tool <tool>            MCP server on stdin/stdout, called by an AI tool
+  leftoff bench [-since 72h] [dir]    measure memory injected at session start in Claude Code transcripts
   leftoff db check                    full consistency check (safe while running)
   leftoff db snapshots                list saved snapshots, newest first
   leftoff db backup                   take a snapshot now (leftoff must be stopped)
@@ -95,6 +96,8 @@ func run(args []string, logger *slog.Logger) error {
 		return connectCommand(dir, *dataDir != "", rest[1:])
 	case "disconnect":
 		return disconnectCommand(rest[1:])
+	case "bench":
+		return benchCommand(rest[1:])
 	case "version":
 		fmt.Println("leftoff", version)
 		return nil

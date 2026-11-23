@@ -133,6 +133,14 @@ END;
 ALTER TABLE notes ADD COLUMN turn TEXT NOT NULL DEFAULT '';
 CREATE INDEX notes_by_session_turn ON notes (user_id, session, turn) WHERE turn <> '';
 `,
+	// 4: error signatures for the repeated-error rule; rule keys so a rule
+	// writes each fact once per project.
+	`
+ALTER TABLE events ADD COLUMN sig TEXT NOT NULL DEFAULT '';
+CREATE INDEX events_by_sig ON events (sig) WHERE sig <> '';
+ALTER TABLE notes ADD COLUMN rule_key TEXT NOT NULL DEFAULT '';
+CREATE INDEX notes_by_rule_key ON notes (user_id, project_id, rule_key) WHERE rule_key <> '';
+`,
 }
 
 // SchemaVersion is the version this build writes.

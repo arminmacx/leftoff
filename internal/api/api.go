@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/filedesc"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
@@ -329,7 +330,7 @@ func (srv *Server) resume(w http.ResponseWriter, r *http.Request) {
 	srv.catchUp(r)
 	text, err := srv.store.Resume(r.Context(), store.LocalUserID, store.ResumeOptions{
 		Project: q.Get("project"), Tool: q.Get("tool"), CurrentSession: q.Get("session"),
-		Uncommitted: gitinfo.Uncommitted,
+		Uncommitted: gitinfo.Uncommitted, Describe: filedesc.Describe,
 	})
 	if err != nil {
 		srv.fail(w, r, err)

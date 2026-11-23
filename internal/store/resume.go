@@ -36,6 +36,9 @@ type ResumeOptions struct {
 	Now            time.Time // zero means time.Now()
 	// Uncommitted lists uncommitted files of the project (nil: skip).
 	Uncommitted func(project string) []string
+	// Describe gives a one-line description of a file and whether it still
+	// exists (nil: no project map).
+	Describe func(abs string) (string, bool)
 }
 
 type resumeLine struct {
@@ -136,11 +139,14 @@ GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
 		if err != nil {
 			return "", err
 		}
-		if len(edited) > 0 {
-			for i := range edited {
-				edited[i] = RelativePath(project, edited[i])
+		var shown []string
+		for _, p := range edited {
+			if rel := RelativePath(project, p); !isMapNoise(rel) {
+				shown = append(shown, rel)
 			}
-			add(50, "Edited: %s", listMore(edited, resumeFiles))
+		}
+		if len(shown) > 0 {
+			add(50, "Edited: %s", listMore(shown, resumeFiles))
 		}
 
 		if o.Uncommitted != nil {
@@ -178,7 +184,19 @@ GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
 		lines = append([]resumeLine{{100, "leftoff memory · " + name}}, lines...)
 	}
 	lines = append(lines, resumeLine{99, "Details: leftoff MCP tools (search, get, timeline)."})
-	return fitBudget(lines, MaxResumeChars), nil
+	card := fitBudget(lines, MaxResumeChars)
+	if !haveSession || o.Describe == nil {
+		return card, nil
+	}
+	// The map changes least, so it goes first (SPEC.md §9.3).
+	pm, err := s.projectMap(ctx, userID, projectID, project, o.Tool, now, o.Describe)
+	if err != nil {
+		return "", err
+	}
+	if pm == "" {
+		return card, nil
+	}
+	return pm + "\n" + card, nil
 }
 
 // fitBudget drops the lowest-priority lines until the card fits; it never

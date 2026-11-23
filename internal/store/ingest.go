@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -144,9 +146,13 @@ func (in *ingestTx) apply(e event.Event) (ok bool, notes []int64, err error) {
 	// One path form everywhere, so the same file is never counted twice
 	// (Windows tools report backslashes, git reports slashes).
 	e.Path = filepath.ToSlash(e.Path)
+	sig := ""
+	if e.Kind == event.ToolCall && e.OK != nil && !*e.OK {
+		sig = ErrorSignature(e.Text)
+	}
 	res, err := in.tx.ExecContext(in.ctx, `
-INSERT INTO events (session_id, kind, at, turn, text, path, command, tool_name, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ref.id, e.Kind, at, e.Turn, e.Text, e.Path, e.Command, e.ToolName, okVal)
+INSERT INTO events (session_id, kind, at, turn, text, path, command, tool_name, ok, sig) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ref.id, e.Kind, at, e.Turn, e.Text, e.Path, e.Command, e.ToolName, okVal, sig)
 	if err != nil {
 		return false, nil, err
 	}
@@ -180,13 +186,20 @@ ON CONFLICT (session_id, task_id) DO UPDATE SET
 		if id != 0 {
 			notes = append(notes, id)
 		}
+		if err == nil {
+			var ids []int64
+			ids, err = in.newDependencies(ref, e, eventID, at)
+			notes = append(notes, ids...)
+		}
 	case event.ToolCall:
+		var id int64
 		if e.OK != nil && *e.OK && e.Command != "" {
-			var id int64
 			id, err = in.failThenPass(ref, e, eventID, at)
-			if id != 0 {
-				notes = append(notes, id)
-			}
+		} else if sig != "" {
+			id, err = in.repeatedError(ref, e, sig, at)
+		}
+		if id != 0 {
+			notes = append(notes, id)
 		}
 	}
 	if err != nil {
@@ -242,14 +255,8 @@ func (in *ingestTx) addChangedFiles(ref sessionRef, e event.Event, eventID int64
 	if len(e.Changed) == 0 {
 		return eventID, nil
 	}
-	q := `SELECT coalesce(max(at), 0) FROM events WHERE session_id = ? AND kind = ? AND id < ?`
-	args := []any{ref.id, event.UserPrompt, eventID}
-	if e.Turn != "" {
-		q += ` AND turn = ?`
-		args = append(args, e.Turn)
-	}
-	var turnStart int64
-	if err := in.tx.QueryRowContext(in.ctx, q, args...).Scan(&turnStart); err != nil {
+	turnStart, err := in.turnStart(ref, e, eventID)
+	if err != nil {
 		return eventID, err
 	}
 	if turnStart == 0 {
@@ -291,8 +298,22 @@ func (in *ingestTx) addChangedFiles(ref sessionRef, e event.Event, eventID int64
 	if err := in.tx.QueryRowContext(in.ctx, `SELECT max(id) + 1 FROM events`).Scan(&newID); err != nil {
 		return eventID, err
 	}
-	_, err := in.tx.ExecContext(in.ctx, `UPDATE events SET id = ? WHERE id = ?`, newID, eventID)
+	_, err = in.tx.ExecContext(in.ctx, `UPDATE events SET id = ? WHERE id = ?`, newID, eventID)
 	return newID, err
+}
+
+// turnStart is the time of the prompt that began the turn ending at
+// eventID (0 if unknown).
+func (in *ingestTx) turnStart(ref sessionRef, e event.Event, eventID int64) (int64, error) {
+	q := `SELECT coalesce(max(at), 0) FROM events WHERE session_id = ? AND kind = ? AND id < ?`
+	args := []any{ref.id, event.UserPrompt, eventID}
+	if e.Turn != "" {
+		q += ` AND turn = ?`
+		args = append(args, e.Turn)
+	}
+	var t int64
+	err := in.tx.QueryRowContext(in.ctx, q, args...).Scan(&t)
+	return t, err
 }
 
 // turnNote is rule "turn" (SPEC.md §5.3c).
@@ -410,4 +431,185 @@ func (in *ingestTx) addNote(ref sessionRef, n NewNote, at int64) (int64, error) 
 		return 0, nil // a rule produced something unusable; skip the note, keep the events
 	}
 	return insertNote(in.ctx, in.tx, in.userID, ref.projectID, n, at)
+}
+
+// Rule limits.
+const (
+	// RepeatedErrorSessions: an error seen in this many sessions becomes a gotcha.
+	RepeatedErrorSessions = 2
+	// MaxDepNotesPerTurn: more new dependencies than this in one manifest
+	// make one combined note instead of one each.
+	MaxDepNotesPerTurn = 3
+	maxSignatureRunes  = 160
+)
+
+var (
+	sigPath   = regexp.MustCompile(`(?:[A-Za-z]:)?[\\/]?[\w.\-]+(?:[\\/][\w.\-]+)+`)
+	sigHex    = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]{6,}\b`)
+	sigNumber = regexp.MustCompile(`\d+`)
+	sigQuoted = regexp.MustCompile(`'[^']*'|"[^"]*"`)
+)
+
+// ErrorSignature reduces an error to its shape, so the same error with
+// different paths, line numbers or values matches itself.
+func ErrorSignature(text string) string {
+	line := strings.ToLower(ErrorLine(text))
+	if line == "" {
+		return ""
+	}
+	line = sigQuoted.ReplaceAllString(line, "<s>")
+	line = sigPath.ReplaceAllString(line, "<path>")
+	line = sigHex.ReplaceAllString(line, "<hex>")
+	line = sigNumber.ReplaceAllString(line, "#")
+	return privacy.Truncate(strings.Join(strings.Fields(line), " "), maxSignatureRunes)
+}
+
+func (in *ingestTx) ruleNoteExists(ref sessionRef, key string) (bool, error) {
+	var n int
+	err := in.tx.QueryRowContext(in.ctx, `SELECT count(*) FROM notes WHERE user_id = ? AND project_id = ? AND rule_key = ?`,
+		in.userID, ref.projectID, key).Scan(&n)
+	return n > 0, err
+}
+
+// repeatedError is rule "repeated-error": the same error shape in
+// RepeatedErrorSessions sessions of this tool in this project.
+func (in *ingestTx) repeatedError(ref sessionRef, e event.Event, sig string, at int64) (int64, error) {
+	var sessions int
+	if err := in.tx.QueryRowContext(in.ctx, `
+SELECT count(DISTINCT ev.session_id) FROM events ev JOIN sessions s ON s.id = ev.session_id
+WHERE s.user_id = ? AND s.project_id = ? AND s.tool = ? AND ev.sig = ?`, in.userID, ref.projectID, ref.tool, sig).Scan(&sessions); err != nil {
+		return 0, err
+	}
+	if sessions < RepeatedErrorSessions {
+		return 0, nil
+	}
+	key := "err:" + sig
+	if exists, err := in.ruleNoteExists(ref, key); err != nil || exists {
+		return 0, err
+	}
+	errLine := ErrorLine(e.Text)
+	body := fmt.Sprintf("Seen in %d sessions, last from `%s`.\nError: %s", sessions, summary.Shorten(e.Command, MaxCommandTitleLen), errLine)
+	var fixID int64
+	var fixTitle string
+	err := in.tx.QueryRowContext(in.ctx, `
+SELECT id, title FROM notes WHERE user_id = ? AND project_id = ? AND type = 'bugfix' AND instr(body, ?) > 0
+ORDER BY created_at DESC LIMIT 1`, in.userID, ref.projectID, errLine).Scan(&fixID, &fixTitle)
+	if err == nil {
+		body += fmt.Sprintf("\nFixed before: #%d %s", fixID, fixTitle)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	return in.addNote(ref, NewNote{
+		Tool: ref.tool, Session: ref.session, Type: "gotcha",
+		Title: summary.Shorten("Recurring error: "+errLine, summary.MaxTitleRunes),
+		Body:  privacy.Truncate(body, MaxTurnBodyRunes), Source: sourceRuleTag + "repeated-error", RuleKey: key,
+	}, at)
+}
+
+// newDependencies is rule "new-dependency": packages added to a manifest
+// that was modified during this turn, each noted once per project.
+func (in *ingestTx) newDependencies(ref sessionRef, e event.Event, eventID, at int64) ([]int64, error) {
+	if len(e.Deps) == 0 {
+		return nil, nil
+	}
+	start, err := in.turnStart(ref, e, eventID)
+	if err != nil || start == 0 {
+		return nil, err
+	}
+	touched := map[string]bool{}
+	for _, c := range e.Changed {
+		if c.ModTime.UTC().UnixMilli() >= start {
+			touched[filepath.ToSlash(c.Path)] = true
+		}
+	}
+	byManifest := map[string][]string{}
+	var order []string
+	for _, d := range e.Deps {
+		m := filepath.ToSlash(d.Manifest)
+		if !touched[m] {
+			continue
+		}
+		key := "dep:" + RelativePath(ref.project, m) + ":" + d.Name
+		if exists, err := in.ruleNoteExists(ref, key); err != nil {
+			return nil, err
+		} else if exists {
+			continue
+		}
+		if _, ok := byManifest[m]; !ok {
+			order = append(order, m)
+		}
+		byManifest[m] = append(byManifest[m], d.Name)
+	}
+	// The reason for a dependency is often in the user's prompt, not the reply.
+	var prompt string
+	q := `SELECT text FROM events WHERE session_id = ? AND kind = ? AND id < ?`
+	args := []any{ref.id, event.UserPrompt, eventID}
+	if e.Turn != "" {
+		q += ` AND turn = ?`
+		args = append(args, e.Turn)
+	}
+	if err := in.tx.QueryRowContext(in.ctx, q+` ORDER BY id DESC LIMIT 1`, args...).Scan(&prompt); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var ids []int64
+	for _, m := range order {
+		names := byManifest[m]
+		rel := RelativePath(ref.project, m)
+		if len(names) > MaxDepNotesPerTurn {
+			id, err := in.addNote(ref, NewNote{
+				Tool: ref.tool, Session: ref.session, Type: "decision",
+				Title: summary.Shorten(fmt.Sprintf("Added %d dependencies to %s", len(names), rel), summary.MaxTitleRunes),
+				Body:  privacy.Truncate("Added: "+strings.Join(names, ", "), MaxTurnBodyRunes),
+				Files: []string{rel}, Source: sourceRuleTag + "new-dependency", RuleKey: "dep:" + rel + ":" + strings.Join(names, ","),
+			}, at)
+			if err != nil {
+				return ids, err
+			}
+			ids = append(ids, id)
+			continue
+		}
+		for _, name := range names {
+			body := "Added to " + rel + "."
+			for _, src := range []string{prompt, e.Text} {
+				if why := sentenceMentioning(src, name); why != "" {
+					body += "\n" + why
+				}
+			}
+			id, err := in.addNote(ref, NewNote{
+				Tool: ref.tool, Session: ref.session, Type: "decision",
+				Title: summary.Shorten(fmt.Sprintf("Added dependency %s (%s)", name, filepath.Base(m)), summary.MaxTitleRunes),
+				Body:  privacy.Truncate(body, MaxTurnBodyRunes), Files: []string{rel},
+				Source: sourceRuleTag + "new-dependency", RuleKey: "dep:" + rel + ":" + name,
+			}, at)
+			if err != nil {
+				return ids, err
+			}
+			if id != 0 {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, nil
+}
+
+// sentenceMentioning returns the first sentence of text that names word,
+// which is usually the agent's reason for adding it.
+func sentenceMentioning(text, word string) string {
+	flat := strings.Join(strings.Fields(text), " ")
+	start := 0
+	for i := 0; i <= len(flat); i++ {
+		end := i == len(flat) || ((flat[i] == '.' || flat[i] == '!' || flat[i] == '?') && (i+1 == len(flat) || flat[i+1] == ' '))
+		if !end {
+			continue
+		}
+		stop := i
+		if i < len(flat) {
+			stop = i + 1
+		}
+		if s := strings.TrimSpace(flat[start:stop]); strings.Contains(s, word) {
+			return privacy.Truncate(s, MaxErrorLineRunes)
+		}
+		start = stop
+	}
+	return ""
 }

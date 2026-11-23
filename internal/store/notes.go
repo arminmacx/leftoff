@@ -89,6 +89,7 @@ type NewNote struct {
 	Source     string   `json:"source"`
 	Confidence *float64 `json:"confidence"` // nil means 1
 	Turn       string   `json:"-"`          // set by rules: the tool's turn ID
+	RuleKey    string   `json:"-"`          // set by rules: the fact this note records, once per project
 }
 
 // NoteUpdate changes only the fields that are set.
@@ -237,9 +238,9 @@ func validateNewNote(in *NewNote) (string, error) {
 // insertNote stores an already validated note inside tx.
 func insertNote(ctx context.Context, tx *sql.Tx, userID, projectID int64, in NewNote, now int64) (int64, error) {
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at, turn)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, *in.Confidence, now, now, in.Turn)
+INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at, turn, rule_key)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, *in.Confidence, now, now, in.Turn, in.RuleKey)
 	if err != nil {
 		return 0, err
 	}

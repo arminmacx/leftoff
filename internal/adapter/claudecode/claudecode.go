@@ -60,8 +60,9 @@ func ReadInput(r io.Reader) (Input, error) {
 
 // Events maps one hook call to zero or more events. projectDir is
 // CLAUDE_PROJECT_DIR when set; otherwise the hook's cwd is the project.
-// changed, if set, is called at the end of a turn to list uncommitted files.
-func (in Input) Events(projectDir string, now time.Time, changed func(dir string) []event.ChangedFile) []event.Event {
+// endOfTurn, if set, is called when the agent finishes a turn to list
+// uncommitted files and newly added dependencies.
+func (in Input) Events(projectDir string, now time.Time, endOfTurn func(dir string) ([]event.ChangedFile, []event.Dependency)) []event.Event {
 	project := projectDir
 	if project == "" {
 		project = in.Cwd
@@ -94,8 +95,8 @@ func (in Input) Events(projectDir string, now time.Time, changed func(dir string
 		}
 		return with(event.AssistantMessage, func(e *event.Event) {
 			e.Text = privacy.Truncate(privacy.Clean(in.LastAssistantMessage), MaxMessageRunes)
-			if changed != nil {
-				e.Changed = changed(project)
+			if endOfTurn != nil {
+				e.Changed, e.Deps = endOfTurn(project)
 			}
 		})
 	case "PostToolUse":
