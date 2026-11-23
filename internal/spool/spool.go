@@ -40,6 +40,10 @@ const (
 	MaxLineBytes = 256 << 10
 	// DefaultMaxBytes caps the whole spool (active + pending).
 	DefaultMaxBytes = 256 << 20
+	// lockRetry is how often a waiting append tries the lock again.
+	lockRetry = 5 * time.Millisecond
+	// readBufferBytes is the starting line buffer when reading a batch.
+	readBufferBytes = 64 << 10
 )
 
 // Spool is the spool folder of one data folder.
@@ -60,7 +64,7 @@ func (s *Spool) lock(ctx context.Context) (*flock.Flock, error) {
 	l := flock.New(filepath.Join(s.dir, lockName))
 	ctx, cancel := context.WithTimeout(ctx, LockWait)
 	defer cancel()
-	ok, err := l.TryLockContext(ctx, 5*time.Millisecond)
+	ok, err := l.TryLockContext(ctx, lockRetry)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +164,7 @@ func (b Batch) Read() (events []event.Event, skipped int, err error) {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), MaxLineBytes+1)
+	sc.Buffer(make([]byte, readBufferBytes), MaxLineBytes+1)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {

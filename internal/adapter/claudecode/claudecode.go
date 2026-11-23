@@ -178,6 +178,18 @@ func (in Input) toolEvents(base event.Event, ok bool) []event.Event {
 	return []event.Event{e}
 }
 
+// ResumeExclude is the session the start-of-session card must not treat as
+// "the last session". A brand-new session excludes itself. After compaction
+// or a resume Claude Code keeps the same session ID, and the card should
+// describe exactly that session, so nothing is excluded.
+func (in Input) ResumeExclude() string {
+	switch in.Source {
+	case "compact", "resume":
+		return ""
+	}
+	return in.SessionID
+}
+
 // SavedLine is the Stop hook's output: one short line shown to the user.
 // Claude Code shows "systemMessage" to the user, not to the model.
 func SavedLine(title string) ([]byte, error) {

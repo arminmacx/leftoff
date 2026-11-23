@@ -16,6 +16,9 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
+// maxErrorBody caps how much of an error response is read.
+const maxErrorBody = 64 << 10
+
 // Client calls one helper.
 type Client struct {
 	base string
@@ -54,7 +57,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		var e apiError
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, maxErrorBody)).Decode(&e)
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
@@ -99,8 +102,8 @@ func (c *Client) Search(ctx context.Context, q store.SearchQuery) ([]store.Searc
 	return out.Results, err
 }
 
-// GetNotes fetches full notes.
-func (c *Client) GetNotes(ctx context.Context, ids []int64) ([]store.Note, error) {
+// GetNotes fetches full notes; a non-empty tool limits them to that tool's notes.
+func (c *Client) GetNotes(ctx context.Context, ids []int64, tool string) ([]store.Note, error) {
 	parts := make([]string, len(ids))
 	for i, id := range ids {
 		parts[i] = strconv.FormatInt(id, 10)
@@ -108,13 +111,20 @@ func (c *Client) GetNotes(ctx context.Context, ids []int64) ([]store.Note, error
 	var out struct {
 		Notes []store.Note `json:"notes"`
 	}
-	err := c.do(ctx, http.MethodGet, "/api/v1/notes?ids="+strings.Join(parts, ","), nil, &out)
+	q := url.Values{"ids": {strings.Join(parts, ",")}}
+	if tool != "" {
+		q.Set("tool", tool)
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/notes?"+q.Encode(), nil, &out)
 	return out.Notes, err
 }
 
-// Timeline returns notes around a note.
-func (c *Client) Timeline(ctx context.Context, id int64, before, after int) ([]store.SearchHit, error) {
+// Timeline returns notes around a note; a non-empty tool limits them to that tool's notes.
+func (c *Client) Timeline(ctx context.Context, id int64, before, after int, tool string) ([]store.SearchHit, error) {
 	q := url.Values{"id": {strconv.FormatInt(id, 10)}, "before": {strconv.Itoa(before)}, "after": {strconv.Itoa(after)}}
+	if tool != "" {
+		q.Set("tool", tool)
+	}
 	var out struct {
 		Results []store.SearchHit `json:"results"`
 	}

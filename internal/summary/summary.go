@@ -46,17 +46,20 @@ func Worthy(text string, editedFiles int) bool {
 	return editedFiles > 0 || utf8.RuneCountInString(strings.TrimSpace(text)) >= MinTurnSummaryRunes
 }
 
+// editedNames is how many file names EditedTitle lists.
+const editedNames = 3
+
 // EditedTitle names a turn that edited files but said nothing useful.
 func EditedTitle(files []string) string {
-	names := make([]string, 0, 3)
+	names := make([]string, 0, editedNames)
 	for i, f := range files {
-		if i == 3 {
+		if i == editedNames {
 			break
 		}
 		names = append(names, filepath.Base(f))
 	}
 	t := "Edited " + strings.Join(names, ", ")
-	if len(files) > 3 {
+	if len(files) > editedNames {
 		t += " and more"
 	}
 	return Shorten(t, MaxTitleRunes)

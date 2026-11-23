@@ -128,6 +128,11 @@ CREATE TRIGGER batches_seq AFTER INSERT ON ingested_batches BEGIN
 	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
 END;
 `,
+	// 3: notes made from a turn remember it, so a turn never gets two notes.
+	`
+ALTER TABLE notes ADD COLUMN turn TEXT NOT NULL DEFAULT '';
+CREATE INDEX notes_by_session_turn ON notes (user_id, session, turn) WHERE turn <> '';
+`,
 }
 
 // SchemaVersion is the version this build writes.

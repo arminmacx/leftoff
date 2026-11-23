@@ -228,8 +228,13 @@ func readSettings(path string) (map[string]any, error) {
 	return settings, nil
 }
 
-// writeSettings backs up the existing file, then replaces it atomically.
+// writeSettings backs up the existing file, then replaces it atomically. A
+// symlinked settings file (dotfile managers) is updated at its target, so
+// the link stays a link.
 func writeSettings(path string, settings map[string]any) (backup string, err error) {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return "", err

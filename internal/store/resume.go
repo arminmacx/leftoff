@@ -316,6 +316,9 @@ GROUP BY s.tool HAVING max(s.last_at) > ? ORDER BY max(s.last_at) DESC LIMIT ?`,
 	return out, rows.Err()
 }
 
+// hoursUntilDays: younger times are shown in hours, older ones in days.
+const hoursUntilDays = 48 * time.Hour
+
 // ago writes a short relative time.
 func ago(now, t time.Time) string {
 	d := now.Sub(t)
@@ -324,7 +327,7 @@ func ago(now, t time.Time) string {
 		return "just now"
 	case d < time.Hour:
 		return fmt.Sprintf("%d min ago", int(d.Minutes()))
-	case d < 48*time.Hour:
+	case d < hoursUntilDays:
 		return fmt.Sprintf("%d h ago", int(d.Hours()))
 	default:
 		return fmt.Sprintf("%d days ago", int(d.Hours()/24))
@@ -332,27 +335,29 @@ func ago(now, t time.Time) string {
 }
 
 // Timeline returns notes of the same project around an anchor note,
-// oldest first, anchor included.
-func (s *Store) Timeline(ctx context.Context, userID, anchorID int64, before, after int) ([]SearchHit, error) {
+// oldest first, anchor included. A non-empty tool keeps only that tool's
+// notes, the anchor included.
+func (s *Store) Timeline(ctx context.Context, userID, anchorID int64, before, after int, tool string) ([]SearchHit, error) {
 	if before < 0 || after < 0 || before > MaxSearchLimit || after > MaxSearchLimit {
 		return nil, invalid("before and after must be between 0 and %d", MaxSearchLimit)
 	}
 	var projectID, created int64
-	err := s.db.QueryRowContext(ctx, `SELECT project_id, created_at FROM notes WHERE user_id = ? AND id = ?`, userID, anchorID).Scan(&projectID, &created)
+	err := s.db.QueryRowContext(ctx, `SELECT project_id, created_at FROM notes WHERE user_id = ? AND id = ? AND (? = '' OR tool = ?)`,
+		userID, anchorID, tool, tool).Scan(&projectID, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	const cols = `SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.project_id = ?`
+	const cols = `SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.project_id = ? AND (? = '' OR n.tool = ?)`
 	older, err := s.hits(ctx, cols+` AND (n.created_at < ? OR (n.created_at = ? AND n.id < ?)) ORDER BY n.created_at DESC, n.id DESC LIMIT ?`,
-		userID, projectID, created, created, anchorID, before)
+		userID, projectID, tool, tool, created, created, anchorID, before)
 	if err != nil {
 		return nil, err
 	}
 	rest, err := s.hits(ctx, cols+` AND (n.created_at > ? OR (n.created_at = ? AND n.id >= ?)) ORDER BY n.created_at, n.id LIMIT ?`,
-		userID, projectID, created, created, anchorID, after+1)
+		userID, projectID, tool, tool, created, created, anchorID, after+1)
 	if err != nil {
 		return nil, err
 	}

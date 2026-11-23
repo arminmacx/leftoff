@@ -88,6 +88,7 @@ type NewNote struct {
 	Files      []string `json:"files"`
 	Source     string   `json:"source"`
 	Confidence *float64 `json:"confidence"` // nil means 1
+	Turn       string   `json:"-"`          // set by rules: the tool's turn ID
 }
 
 // NoteUpdate changes only the fields that are set.
@@ -236,9 +237,9 @@ func validateNewNote(in *NewNote) (string, error) {
 // insertNote stores an already validated note inside tx.
 func insertNote(ctx context.Context, tx *sql.Tx, userID, projectID int64, in NewNote, now int64) (int64, error) {
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, *in.Confidence, now, now)
+INSERT INTO notes (user_id, project_id, tool, session, type, title, body, files, source, confidence, created_at, updated_at, turn)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, projectID, in.Tool, in.Session, in.Type, in.Title, in.Body, encodeFiles(in.Files), in.Source, *in.Confidence, now, now, in.Turn)
 	if err != nil {
 		return 0, err
 	}
@@ -285,8 +286,9 @@ func (s *Store) GetNote(ctx context.Context, userID, id int64) (Note, error) {
 	return n, err
 }
 
-// GetNotes returns the notes that exist among ids, in the order asked.
-func (s *Store) GetNotes(ctx context.Context, userID int64, ids []int64) ([]Note, error) {
+// GetNotes returns the notes that exist among ids, in the order asked. A
+// non-empty tool returns only that tool's notes.
+func (s *Store) GetNotes(ctx context.Context, userID int64, ids []int64, tool string) ([]Note, error) {
 	if len(ids) == 0 {
 		return []Note{}, nil
 	}
@@ -299,9 +301,12 @@ func (s *Store) GetNotes(ctx context.Context, userID int64, ids []int64) ([]Note
 		marks[i] = "?"
 		args = append(args, id)
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+noteColumns+` FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.id IN (`+strings.Join(marks, ",")+`)`,
-		args...)
+	q := `SELECT ` + noteColumns + ` FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.id IN (` + strings.Join(marks, ",") + `)`
+	if tool != "" {
+		q += ` AND n.tool = ?`
+		args = append(args, tool)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -85,3 +85,23 @@ func TestQuoteArg(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectKeepsSymlinkedSettings(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "claude-settings.json")
+	os.MkdirAll(filepath.Dir(target), 0o700)
+	os.WriteFile(target, []byte(`{"model": "opus"}`), 0o600)
+	link := filepath.Join(dir, "settings.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks not available")
+	}
+	if err := connectCommand(t.TempDir(), true, []string{"claude-code", "-settings", link, "-no-mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("settings symlink was replaced by a plain file")
+	}
+	if data, _ := os.ReadFile(target); !strings.Contains(string(data), hookMarker) {
+		t.Fatal("hooks not written to the symlink target")
+	}
+}

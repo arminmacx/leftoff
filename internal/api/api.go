@@ -204,7 +204,7 @@ func (srv *Server) getNote(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, n)
 }
 
-// getNotes returns several notes: GET /api/v1/notes?ids=3,1,2
+// getNotes returns several notes: GET /api/v1/notes?ids=3,1,2[&tool=]
 func (srv *Server) getNotes(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("ids")
 	if raw == "" {
@@ -220,7 +220,7 @@ func (srv *Server) getNotes(w http.ResponseWriter, r *http.Request) {
 		}
 		ids = append(ids, id)
 	}
-	notes, err := srv.store.GetNotes(r.Context(), store.LocalUserID, ids)
+	notes, err := srv.store.GetNotes(r.Context(), store.LocalUserID, ids, r.URL.Query().Get("tool"))
 	if err != nil {
 		srv.fail(w, r, err)
 		return
@@ -296,7 +296,7 @@ func intParam(w http.ResponseWriter, r *http.Request, name string, def int) (int
 	return n, true
 }
 
-// timeline: GET /api/v1/timeline?id=&before=&after=
+// timeline: GET /api/v1/timeline?id=&before=&after=[&tool=]
 func (srv *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -311,7 +311,7 @@ func (srv *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hits, err := srv.store.Timeline(r.Context(), store.LocalUserID, id, before, after)
+	hits, err := srv.store.Timeline(r.Context(), store.LocalUserID, id, before, after, r.URL.Query().Get("tool"))
 	if err != nil {
 		srv.fail(w, r, err)
 		return

@@ -141,6 +141,9 @@ func (in *ingestTx) apply(e event.Event) (ok bool, notes []int64, err error) {
 			okVal = 1
 		}
 	}
+	// One path form everywhere, so the same file is never counted twice
+	// (Windows tools report backslashes, git reports slashes).
+	e.Path = filepath.ToSlash(e.Path)
 	res, err := in.tx.ExecContext(in.ctx, `
 INSERT INTO events (session_id, kind, at, turn, text, path, command, tool_name, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ref.id, e.Kind, at, e.Turn, e.Text, e.Path, e.Command, e.ToolName, okVal)
@@ -252,21 +255,30 @@ func (in *ingestTx) addChangedFiles(ref sessionRef, e event.Event, eventID int64
 	if turnStart == 0 {
 		return eventID, nil // no known start of this turn: can't tell old changes from new
 	}
+	// Without a turn ID, "already recorded in this turn" means after its prompt.
+	var promptID int64
+	if e.Turn == "" {
+		if err := in.tx.QueryRowContext(in.ctx, `SELECT coalesce(max(id), 0) FROM events WHERE session_id = ? AND kind = ? AND id < ?`,
+			ref.id, event.UserPrompt, eventID).Scan(&promptID); err != nil {
+			return eventID, err
+		}
+	}
 	added := 0
 	for _, c := range e.Changed {
-		if c.ModTime.UTC().UnixMilli() < turnStart || c.Path == "" || len(c.Path) > MaxProjectBytes {
+		p := filepath.ToSlash(c.Path)
+		if c.ModTime.UTC().UnixMilli() < turnStart || p == "" || len(p) > MaxProjectBytes {
 			continue
 		}
 		var exists int
-		if err := in.tx.QueryRowContext(in.ctx, `SELECT count(*) FROM events WHERE session_id = ? AND kind = ? AND path = ? AND turn = ? AND id < ?`,
-			ref.id, event.FileEdit, c.Path, e.Turn, eventID).Scan(&exists); err != nil {
+		if err := in.tx.QueryRowContext(in.ctx, `SELECT count(*) FROM events WHERE session_id = ? AND kind = ? AND path = ? AND turn = ? AND id > ? AND id < ?`,
+			ref.id, event.FileEdit, p, e.Turn, promptID, eventID).Scan(&exists); err != nil {
 			return eventID, err
 		}
 		if exists > 0 {
 			continue
 		}
 		if _, err := in.tx.ExecContext(in.ctx, `INSERT INTO events (session_id, kind, at, turn, path, tool_name) VALUES (?, ?, ?, ?, ?, 'git')`,
-			ref.id, event.FileEdit, c.ModTime.UTC().UnixMilli(), e.Turn, c.Path); err != nil {
+			ref.id, event.FileEdit, c.ModTime.UTC().UnixMilli(), e.Turn, p); err != nil {
 			return eventID, err
 		}
 		added++
@@ -303,16 +315,39 @@ func (in *ingestTx) turnNote(ref sessionRef, e event.Event, eventID, at int64) (
 	}
 	title := summary.Title(text)
 	if title == "" {
+		if len(files) == 0 {
+			return 0, nil // nothing readable and nothing edited
+		}
 		title = summary.EditedTitle(files)
 	}
 	typ := "progress"
 	if len(files) > 0 {
 		typ = "change"
 	}
-	return in.addNote(ref, NewNote{
+	n := NewNote{
 		Tool: ref.tool, Session: ref.session, Type: typ, Title: title,
-		Body: privacy.Truncate(text, MaxTurnBodyRunes), Files: files, Source: sourceRuleTag + "turn",
-	}, at)
+		Body: privacy.Truncate(text, MaxTurnBodyRunes), Files: files, Source: sourceRuleTag + "turn", Turn: e.Turn,
+	}
+	if e.Turn != "" {
+		// The agent can finish the same turn twice (another Stop hook made it
+		// continue). Keep one note per turn, holding the latest summary.
+		var existing int64
+		err := in.tx.QueryRowContext(in.ctx, `SELECT id FROM notes WHERE user_id = ? AND session = ? AND turn = ? AND source = ? ORDER BY id LIMIT 1`,
+			in.userID, ref.session, e.Turn, n.Source).Scan(&existing)
+		if err == nil {
+			n.Project = ref.project
+			if _, verr := validateNewNote(&n); verr != nil {
+				return 0, nil
+			}
+			_, err = in.tx.ExecContext(in.ctx, `UPDATE notes SET type = ?, title = ?, body = ?, files = ?, updated_at = ? WHERE id = ?`,
+				n.Type, n.Title, n.Body, encodeFiles(n.Files), at, existing)
+			return 0, err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
+	return in.addNote(ref, n, at)
 }
 
 // failThenPass is rule "fail-then-pass": the same command failed earlier in
@@ -350,6 +385,9 @@ ORDER BY id LIMIT 1`, ref.id, event.ToolCall, e.Command, lastPass, eventID).Scan
 	}, at)
 }
 
+// errorLines is how many non-empty lines of an error are kept.
+const errorLines = 2
+
 // ErrorLine picks the informative part of a tool's error text.
 func ErrorLine(text string) string {
 	var lines []string
@@ -359,7 +397,7 @@ func ErrorLine(text string) string {
 			continue
 		}
 		lines = append(lines, l)
-		if len(lines) == 2 {
+		if len(lines) == errorLines {
 			break
 		}
 	}

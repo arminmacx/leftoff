@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/arminmacx/leftoff-mem/internal/client"
+	"github.com/arminmacx/leftoff-mem/internal/current"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
@@ -105,7 +106,7 @@ func mcpCommand(dir string, args []string) error {
 		if err != nil {
 			return nil, nil, err
 		}
-		card, err := c.Resume(ctx, m.project, m.tool, "")
+		card, err := c.Resume(ctx, m.project, m.tool, current.Get(m.dir, m.tool, m.project))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -140,7 +141,7 @@ func mcpCommand(dir string, args []string) error {
 		if err != nil {
 			return nil, nil, err
 		}
-		notes, err := c.GetNotes(ctx, in.IDs)
+		notes, err := c.GetNotes(ctx, in.IDs, m.tool)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -175,7 +176,7 @@ func mcpCommand(dir string, args []string) error {
 		if after == 0 {
 			after = mcpDefaultSpan
 		}
-		hits, err := c.Timeline(ctx, in.ID, before, after)
+		hits, err := c.Timeline(ctx, in.ID, before, after, m.tool)
 		if err != nil {
 			return nil, nil, err
 		}

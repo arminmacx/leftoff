@@ -76,6 +76,14 @@ func TestRecordedPayloads(t *testing.T) {
 	}
 }
 
+func TestResumeExclude(t *testing.T) {
+	for source, want := range map[string]string{"startup": "s", "clear": "s", "compact": "", "resume": ""} {
+		if got := (Input{SessionID: "s", Source: source}).ResumeExclude(); got != want {
+			t.Errorf("source %s: exclude %q, want %q", source, got, want)
+		}
+	}
+}
+
 func TestSavedLine(t *testing.T) {
 	b, _ := SavedLine("Fixed the login loop")
 	if string(b) != `{"systemMessage":"leftoff · saved: Fixed the login loop"}` {

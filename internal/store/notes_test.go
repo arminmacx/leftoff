@@ -106,7 +106,7 @@ func TestGetNotesKeepsOrder(t *testing.T) {
 	s := openTest(t, testDir(t))
 	defer s.Close()
 	a, b, c := mustCreate(t, s, "a"), mustCreate(t, s, "b"), mustCreate(t, s, "c")
-	got, err := s.GetNotes(context.Background(), LocalUserID, []int64{c.ID, 99999, a.ID, c.ID, b.ID})
+	got, err := s.GetNotes(context.Background(), LocalUserID, []int64{c.ID, 99999, a.ID, c.ID, b.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -236,7 +236,7 @@ func TestTimeline(t *testing.T) {
 		ids = append(ids, mustCreate(t, s, "n"+string(rune('a'+i))).ID)
 	}
 	other, _ := s.CreateNote(ctx, LocalUserID, NewNote{Project: "/elsewhere", Tool: "t", Type: "note", Title: "other project", Source: SourceExplicit})
-	hits, err := s.Timeline(ctx, LocalUserID, ids[2], 1, 1)
+	hits, err := s.Timeline(ctx, LocalUserID, ids[2], 1, 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,5 +277,91 @@ func TestShellEditsFromGitAreCounted(t *testing.T) {
 	s.db.QueryRow("SELECT kind FROM events ORDER BY id DESC LIMIT 1").Scan(&lastKind)
 	if lastKind != event.AssistantMessage {
 		t.Fatalf("last event is %s", lastKind)
+	}
+}
+
+func TestOtherToolsNotesStayHiddenFromTimelineAndGet(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	add := func(tool, title string) Note {
+		n, err := s.CreateNote(ctx, LocalUserID, NewNote{Project: "/p", Tool: tool, Type: "note", Title: title, Source: SourceExplicit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	mine1 := add("claude-code", "mine one")
+	theirs := add("cursor", "theirs")
+	mine2 := add("claude-code", "mine two")
+	hits, err := s.Timeline(ctx, LocalUserID, mine1.ID, 5, 5, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 2 || hits[1].ID != mine2.ID {
+		t.Fatalf("timeline for claude-code: %+v", hits)
+	}
+	if _, err := s.Timeline(ctx, LocalUserID, theirs.ID, 1, 1, "claude-code"); err == nil {
+		t.Fatal("timeline anchored on another tool's note")
+	}
+	notes, _ := s.GetNotes(ctx, LocalUserID, []int64{mine1.ID, theirs.ID}, "claude-code")
+	if len(notes) != 1 || notes[0].ID != mine1.ID {
+		t.Fatalf("get returned another tool's note: %+v", notes)
+	}
+}
+
+func TestOneNotePerTurn(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	r := ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "lint it"; e.Turn = "t1" }),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/a.go"; e.Turn = "t1" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Fixed the first lint error in a.go."; e.Turn = "t1" }),
+		// Another Stop hook made the agent continue the same turn.
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/b.go"; e.Turn = "t1" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Fixed all lint errors in a.go and b.go."; e.Turn = "t1" }),
+	)
+	hits, _ := s.Search(ctx, LocalUserID, SearchQuery{})
+	if len(hits) != 1 || len(r.Notes) != 1 {
+		t.Fatalf("want one note for the turn, got %d (%v)", len(hits), r.Notes)
+	}
+	n, _ := s.GetNote(ctx, LocalUserID, hits[0].ID)
+	if n.Title != "Fixed all lint errors in a.go and b.go." || len(n.Files) != 2 {
+		t.Fatalf("note not updated to the latest summary: %+v", n)
+	}
+}
+
+func TestShellEditWithoutTurnID(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	p1 := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "edit a" })
+	ingest(t, s, "b1", p1,
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/a.go" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Edited a.go with the edit tool." }))
+	p2 := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "change a again with sed" })
+	r := ingest(t, s, "b2", p2,
+		b.e(event.AssistantMessage, func(e *event.Event) {
+			e.Text = "Changed a.go again with a sed command."
+			e.Changed = []event.ChangedFile{{Path: "/home/u/app/a.go", ModTime: p2.At.Add(100 * time.Millisecond)}}
+		}))
+	n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0])
+	if n.Type != "change" || len(n.Files) != 1 || n.Files[0] != "a.go" {
+		t.Fatalf("shell edit in a later turn without turn IDs was lost: %+v", n)
+	}
+}
+
+func TestNoNoteForUnreadableMessageWithoutEdits(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	b := newEvb("s1")
+	r := ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "show code" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "```go\nfunc main() { println(\"hi\") }\n```" }))
+	if len(r.Notes) != 0 {
+		t.Fatalf("made a note from a code-only message: %v", r.Notes)
 	}
 }

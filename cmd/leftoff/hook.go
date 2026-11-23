@@ -9,10 +9,12 @@ import (
 
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff-mem/internal/client"
+	"github.com/arminmacx/leftoff-mem/internal/current"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
 	"github.com/arminmacx/leftoff-mem/internal/privacy"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
+	"github.com/arminmacx/leftoff-mem/internal/store"
 	"github.com/arminmacx/leftoff-mem/internal/summary"
 )
 
@@ -59,6 +61,15 @@ func runHook(dir string, args []string) error {
 
 	addr := helper.Addr()
 	switch args[1] {
+	case "SessionStart", "UserPromptSubmit":
+		if len(events) > 0 {
+			// Lets the MCP server tell this session from the previous one.
+			if err := current.Set(dir, claudecode.Tool, store.NormalizeProject(events[0].Project), in.SessionID); err != nil {
+				logHookError(dir, args, err)
+			}
+		}
+	}
+	switch args[1] {
 	case "SessionStart":
 		if len(events) == 0 {
 			return nil
@@ -68,7 +79,7 @@ func runHook(dir string, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, ResumeWait)
 		defer cancel()
-		card, err := client.New(addr, ResumeWait).Resume(ctx, events[0].Project, claudecode.Tool, in.SessionID)
+		card, err := client.New(addr, ResumeWait).Resume(ctx, events[0].Project, claudecode.Tool, in.ResumeExclude())
 		if err != nil {
 			return err
 		}

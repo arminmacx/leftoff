@@ -81,7 +81,7 @@ func TestKilledWriterLosesNothing(t *testing.T) {
 		if s.Recovery().Happened {
 			t.Fatalf("round %d: a killed writer caused a repair: %+v", round, s.Recovery())
 		}
-		notes, err := s.GetNotes(context.Background(), LocalUserID, confirmed[len(confirmed)-MaxBatchIDs:])
+		notes, err := s.GetNotes(context.Background(), LocalUserID, confirmed[len(confirmed)-MaxBatchIDs:], "")
 		if err != nil {
 			t.Fatal(err)
 		}
