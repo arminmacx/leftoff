@@ -23,6 +23,7 @@ const (
 	resumeStopRunes   = 300 // the agent's last message
 	resumeTasks       = 5
 	resumeFiles       = 6
+	resumeEditedScan  = 50 // edited paths read before noise is filtered, so "(+N more)" stays right
 	resumeUncommitted = 5
 	resumeNotes       = 5
 	resumeOtherTools  = 2
@@ -135,7 +136,7 @@ SELECT path FROM events WHERE kind = ? AND path <> '' AND session_id = (
 	WHERE s.user_id = ? AND s.project_id = ? AND s.tool = ? AND s.tool_session <> ? AND e.kind = ?
 	ORDER BY e.id DESC LIMIT 1)
 GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
-			event.FileEdit, userID, projectID, o.Tool, o.CurrentSession, event.FileEdit, resumeFiles+1)
+			event.FileEdit, userID, projectID, o.Tool, o.CurrentSession, event.FileEdit, resumeEditedScan)
 		if err != nil {
 			return "", err
 		}

@@ -66,10 +66,12 @@ func sourceName(command string) string {
 		return "leftoff"
 	case strings.Contains(command, "claude-mem"):
 		return "claude-mem"
-	case command == "":
+	}
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
 		return "unknown"
 	}
-	return filepath.Base(strings.Fields(command)[0])
+	return filepath.Base(fields[0])
 }
 
 // benchCommand reports how much text memory tools injected at session

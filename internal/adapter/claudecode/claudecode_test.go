@@ -28,7 +28,7 @@ func parse(t *testing.T, name, projectDir string) []event.Event {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return in.Events(projectDir, time.Unix(0, 0), nil)
+	return in.Events(projectDir, time.Unix(0, 0))
 }
 
 func TestRecordedPayloads(t *testing.T) {

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"path"
 	"path/filepath"
@@ -30,7 +29,11 @@ var (
 		"go.sum": true, "package-lock.json": true, "yarn.lock": true, "pnpm-lock.yaml": true, "Cargo.lock": true,
 		"poetry.lock": true, "uv.lock": true, "composer.lock": true, "Gemfile.lock": true, ".DS_Store": true,
 	}
-	mapNoiseDirs = []string{".git/", "node_modules/", "vendor/", "dist/", "build/", "target/", ".next/", "__pycache__/", ".venv/"}
+	// Never source code, at any depth.
+	mapNoiseAnyDepth = []string{".git/", "node_modules/", "__pycache__/", ".venv/", ".next/"}
+	// Build output only at the project root; deeper folders with these
+	// names are often real packages (internal/build, cmd/dist).
+	mapNoiseRoot = []string{"vendor/", "dist/", "build/", "target/"}
 )
 
 type mapFile struct {
@@ -111,12 +114,13 @@ GROUP BY e.path`, event.FileEdit, event.FileRead, userID, projectID, tool, event
 	if len(picked) == 0 {
 		return "", nil
 	}
-	// Over budget: drop the least used files first.
+	// No counts in the lines: they change every session and would make the
+	// block differ each time. Over budget: drop the least used files first.
 	line := func(f mapFile) string {
 		if f.desc != "" {
 			return "- " + f.rel + " — " + f.desc
 		}
-		return fmt.Sprintf("- %s (edited %d×, read %d×)", f.rel, f.edits, f.reads)
+		return "- " + f.rel
 	}
 	const header = "Key files in this project:"
 	for {
@@ -142,8 +146,13 @@ func isMapNoise(rel string) bool {
 	if mapNoiseNames[path.Base(rel)] {
 		return true
 	}
-	for _, d := range mapNoiseDirs {
+	for _, d := range mapNoiseAnyDepth {
 		if strings.HasPrefix(rel, d) || strings.Contains(rel, "/"+d) {
+			return true
+		}
+	}
+	for _, d := range mapNoiseRoot {
+		if strings.HasPrefix(rel, d) {
 			return true
 		}
 	}

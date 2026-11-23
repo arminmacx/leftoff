@@ -154,7 +154,7 @@ func TestProjectMap(t *testing.T) {
 	if !strings.HasPrefix(card, "Key files in this project:\n") {
 		t.Fatalf("map not first:\n%s", card)
 	}
-	for _, want := range []string{"- internal/store/notes.go — Notes CRUD and search.", "- cmd/main.go (edited 1×, read 0×)", "- README.md"} {
+	for _, want := range []string{"- internal/store/notes.go — Notes CRUD and search.", "- cmd/main.go\n", "- README.md"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("map missing %q:\n%s", want, card)
 		}
@@ -174,5 +174,86 @@ func TestProjectMap(t *testing.T) {
 	}
 	if len(mapBlock) > MaxMapChars {
 		t.Errorf("map over budget: %d", len(mapBlock))
+	}
+}
+
+func TestContainsWord(t *testing.T) {
+	cases := []struct {
+		s, w string
+		want bool
+	}{
+		{"Fix the items list.", "ms", false},
+		{"Then add ms for durations.", "ms", true},
+		{"Use `zod` for validation.", "zod", true},
+		{"Pinned react-dom too.", "react", false},
+		{"Added github.com/a/b.", "github.com/a/b", true},
+	}
+	for _, c := range cases {
+		if got := containsWord(c.s, c.w); got != c.want {
+			t.Errorf("containsWord(%q, %q) = %v", c.s, c.w, got)
+		}
+	}
+}
+
+func TestCombinedDependencyNoteIsNotRepeated(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	manifest := "/home/u/app/package.json"
+	var deps []event.Dependency
+	for _, n := range []string{"a", "b", "c", "d"} {
+		deps = append(deps, event.Dependency{Manifest: manifest, Name: n})
+	}
+	turn := func(id string) (event.Event, event.Event) {
+		p := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "install things"; e.Turn = id })
+		m := b.e(event.AssistantMessage, func(e *event.Event) {
+			e.Turn = id
+			e.Text = "Installed the packages and wired them up."
+			e.Changed = []event.ChangedFile{{Path: manifest, ModTime: p.At.Add(time.Second)}}
+			e.Deps = deps
+		})
+		return p, m
+	}
+	p1, m1 := turn("t1")
+	ingest(t, s, "b1", p1, m1)
+	p2, m2 := turn("t2")
+	ingest(t, s, "b2", p2, m2)
+	hits, _ := s.Search(ctx, LocalUserID, SearchQuery{Type: "decision"})
+	if len(hits) != 1 || hits[0].Title != "Added 4 dependencies to package.json" {
+		t.Fatalf("decision notes: %+v", hits)
+	}
+}
+
+func TestNoiseOnlyAtTheRightDepth(t *testing.T) {
+	for rel, want := range map[string]bool{
+		"build/out.js":          true,
+		"internal/build/x.go":   false,
+		"cmd/dist/main.go":      false,
+		"web/node_modules/x.js": true,
+		"go.sum":                true,
+		"internal/store/a.go":   false,
+	} {
+		if got := isMapNoise(rel); got != want {
+			t.Errorf("isMapNoise(%q) = %v", rel, got)
+		}
+	}
+}
+
+func TestChangedAfterTurnEndBelongsToLaterTurn(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	p := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "x"; e.Turn = "t1" })
+	m := b.e(event.AssistantMessage, func(e *event.Event) {
+		e.Turn = "t1"
+		e.Text = "Looked around and explained the layout."
+		e.Changed = []event.ChangedFile{{Path: "/home/u/app/later.go", ModTime: e.At.Add(time.Minute)}}
+	})
+	r := ingest(t, s, "b1", p, m)
+	n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0])
+	if len(n.Files) != 0 {
+		t.Fatalf("a file changed after the turn ended was counted: %+v", n)
 	}
 }

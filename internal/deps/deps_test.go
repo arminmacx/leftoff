@@ -14,36 +14,67 @@ import (
 func TestParseAddedLines(t *testing.T) {
 	gomod := "module x\n\ngo 1.23\n\nrequire (\n\tgithub.com/a/b v1.0.0\n\tgithub.com/c/d v2.1.0 // indirect\n)\n"
 	added := []string{"\tgithub.com/a/b v1.0.0", "\tgithub.com/c/d v2.1.0 // indirect", "go 1.24"}
-	if got := parse("go", gomod, added, true); strings.Join(got, ",") != "github.com/a/b" {
+	if got := parse("go", gomod, added, nil, true); strings.Join(got, ",") != "github.com/a/b" {
 		t.Errorf("go: %v", got)
 	}
 
 	pkg := `{"name":"app","scripts":{"build":"tsc"},"dependencies":{"react":"^19.0.0"},"devDependencies":{"vitest":"^3"}}`
 	added = []string{`    "build": "tsc",`, `    "react": "^19.0.0",`, `    "vitest": "^3"`}
-	got := parse("npm", pkg, added, true)
+	got := parse("npm", pkg, added, nil, true)
 	sort.Strings(got)
 	if strings.Join(got, ",") != "react,vitest" {
 		t.Errorf("npm (scripts must not count): %v", got)
 	}
 
 	added = []string{"requests==2.32.0", "# comment", "-r base.txt", "pydantic[email]>=2"}
-	if got := parse("pip", "", added, true); strings.Join(got, ",") != "requests,pydantic" {
+	if got := parse("pip", "", added, nil, true); strings.Join(got, ",") != "requests,pydantic" {
 		t.Errorf("pip: %v", got)
 	}
 
 	cargo := "[package]\nname = \"x\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\" }\n\n[dev-dependencies]\ninsta = \"1\"\n"
 	added = []string{`edition = "2021"`, `serde = { version = "1" }`, `insta = "1"`}
-	if got := parse("cargo", cargo, added, true); strings.Join(got, ",") != "serde,insta" {
+	if got := parse("cargo", cargo, added, nil, true); strings.Join(got, ",") != "serde,insta" {
 		t.Errorf("cargo ([package] fields must not count): %v", got)
 	}
 
 	// An untracked manifest is new as a whole.
-	if got := parse("npm", pkg, nil, false); len(got) != 2 {
+	if got := parse("npm", pkg, nil, nil, false); len(got) != 2 {
 		t.Errorf("untracked npm: %v", got)
 	}
 	// A tracked manifest with no added lines adds nothing.
-	if got := parse("go", gomod, nil, true); len(got) != 0 {
+	if got := parse("go", gomod, nil, nil, true); len(got) != 0 {
 		t.Errorf("unchanged go.mod: %v", got)
+	}
+}
+
+func TestReviewCases(t *testing.T) {
+	// A version bump is not a new dependency.
+	pkg := `{"dependencies":{"react":"^19.0.0","zod":"^3"}}`
+	got := parse("npm", pkg, []string{`    "react": "^19.0.0",`, `    "zod": "^3"`}, []string{`    "react": "^18.2.0",`}, true)
+	if strings.Join(got, ",") != "zod" {
+		t.Errorf("npm bump: %v", got)
+	}
+	gomod := "module x\n\nrequire (\n\tgithub.com/a/b v1.1.0\n)\n\nreplace (\n\tgithub.com/foo/bar v1.2.0 => ../bar\n)\n"
+	got = parse("go", gomod, []string{"\tgithub.com/a/b v1.1.0", "\tgithub.com/foo/bar v1.2.0 => ../bar"}, []string{"\tgithub.com/a/b v1.0.0"}, true)
+	if len(got) != 0 {
+		t.Errorf("go bump and replace must add nothing: %v", got)
+	}
+	got = parse("go", "module x\n\nrequire github.com/new/one v0.1.0\n", []string{"require github.com/new/one v0.1.0"}, nil, true)
+	if strings.Join(got, ",") != "github.com/new/one" {
+		t.Errorf("single-line require: %v", got)
+	}
+	cargo := "[package]\nname = \"x\"\n\n[dependencies.tokio]\nversion = \"1\"\nfeatures = [\"full\"]\n"
+	got = parse("cargo", cargo, []string{"[dependencies.tokio]", `version = "1"`, `features = ["full"]`}, nil, true)
+	if strings.Join(got, ",") != "tokio" {
+		t.Errorf("cargo table: %v", got)
+	}
+	cargoBump := "[dependencies]\nserde = \"1.1\"\n"
+	if got := parse("cargo", cargoBump, []string{`serde = "1.1"`}, []string{`serde = "1.0"`}, true); len(got) != 0 {
+		t.Errorf("cargo bump: %v", got)
+	}
+	got = parse("pip", "", []string{"git+https://github.com/x/y.git", "https://example.com/pkg.whl", "httpx>=0.27"}, nil, true)
+	if strings.Join(got, ",") != "httpx" {
+		t.Errorf("pip URLs: %v", got)
 	}
 }
 

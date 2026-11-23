@@ -8,12 +8,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/deps"
+	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
 // Every is how often the spool is checked for new events.
 const Every = time.Second
+
+// EnrichMaxAge: end-of-turn events younger than this get the project's git
+// state (changed files, added dependencies) when ingested. Older ones (a
+// replay after a restore, a helper that was down) don't, because today's
+// git state says nothing about that old turn.
+const EnrichMaxAge = 2 * time.Minute
 
 // Ingester drains one spool into one store.
 type Ingester struct {
@@ -63,6 +72,9 @@ func (in *Ingester) Drain(ctx context.Context) error {
 			in.log.Error("reading spool batch; will retry", "batch", b.Name, "err", err)
 			continue
 		}
+		for i := range evs {
+			enrich(&evs[i], time.Now())
+		}
 		res, err := in.store.IngestBatch(ctx, store.LocalUserID, b.Name, evs, skipped)
 		if err != nil {
 			in.log.Error("ingesting spool batch; will retry", "batch", b.Name, "err", err)
@@ -92,4 +104,14 @@ func (in *Ingester) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// enrich adds git facts to a fresh end-of-turn event. This runs in the
+// helper, never in the hook, so the AI tool doesn't wait for git.
+func enrich(e *event.Event, now time.Time) {
+	if e.Kind != event.AssistantMessage || e.Changed != nil || now.Sub(e.At) > EnrichMaxAge {
+		return
+	}
+	e.Changed = gitinfo.Changed(e.Project)
+	e.Deps = deps.Added(e.Changed)
 }

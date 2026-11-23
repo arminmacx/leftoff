@@ -61,8 +61,8 @@ func Added(changed []event.ChangedFile) []event.Dependency {
 		if err != nil {
 			continue
 		}
-		added, tracked := addedLines(path)
-		for _, name := range parse(k, string(content), added, tracked) {
+		added, removed, tracked := diffLines(path)
+		for _, name := range parse(k, string(content), added, removed, tracked) {
 			if len(out) == MaxDepsPerTurn {
 				return out
 			}
@@ -72,36 +72,62 @@ func Added(changed []event.ChangedFile) []event.Dependency {
 	return out
 }
 
-// addedLines returns the lines git shows as added since HEAD, and whether
-// the file is tracked at all (an untracked manifest is entirely new).
-func addedLines(path string) ([]string, bool) {
+// diffLines returns the lines git shows as added and removed since HEAD,
+// and whether the file is tracked at all (an untracked manifest is
+// entirely new).
+func diffLines(path string) (added, removed []string, tracked bool) {
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 	if exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--error-unmatch", "--", base).Run() != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), Timeout)
 	defer cancel2()
 	out, err := exec.CommandContext(ctx2, "git", "-C", dir, "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", base).Output()
 	if err != nil {
-		return nil, true
+		return nil, nil, true
 	}
-	var added []string
 	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
+		switch {
+		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"):
+		case strings.HasPrefix(l, "+"):
 			added = append(added, l[1:])
+		case strings.HasPrefix(l, "-"):
+			removed = append(removed, l[1:])
 		}
 	}
-	return added, true
+	return added, removed, true
 }
 
-// parse picks dependency names. When tracked is false every dependency in
-// content counts as added.
-func parse(k, content string, added []string, tracked bool) []string {
+// parse picks the names of newly added dependencies. When tracked is false
+// every dependency in content counts as added. A name that is also on a
+// removed line was changed (a version bump), not added.
+func parse(k, content string, added, removed []string, tracked bool) []string {
 	if tracked && len(added) == 0 {
 		return nil
 	}
+	if tracked && len(removed) > 0 {
+		before := map[string]bool{}
+		for _, n := range names(k, content, removed, true, true) {
+			before[n] = true
+		}
+		var out []string
+		for _, n := range names(k, content, added, true, false) {
+			if !before[n] {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	return names(k, content, added, tracked, false)
+}
+
+// names extracts dependency names from lines of a manifest of kind k;
+// content is the current file, used to know which section a line is in.
+// removedSide: the lines are gone from the file, so their section can't be
+// looked up; any line that looks like a dependency counts.
+func names(k, content string, added []string, tracked, removedSide bool) []string {
 	lines := added
 	if !tracked {
 		lines = strings.Split(content, "\n")
@@ -117,12 +143,15 @@ func parse(k, content string, added []string, tracked bool) []string {
 	}
 	switch k {
 	case "go":
+		blocks := goModBlocks(content)
 		for _, l := range lines {
-			if strings.Contains(l, "// indirect") {
+			t := strings.TrimSpace(l)
+			if strings.Contains(t, "// indirect") {
 				continue
 			}
-			f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(l), "require"))
-			if len(f) >= 2 && f[0] != "(" && strings.Contains(f[0], ".") && strings.HasPrefix(f[1], "v") {
+			inRequire := removedSide || strings.HasPrefix(t, "require ") || blocks[t] == "require"
+			f := strings.Fields(strings.TrimPrefix(t, "require"))
+			if inRequire && len(f) >= 2 && f[0] != "(" && strings.Contains(f[0], ".") && strings.HasPrefix(f[1], "v") {
 				keep(f[0])
 			}
 		}
@@ -147,8 +176,8 @@ func parse(k, content string, added []string, tracked bool) []string {
 	case "pip":
 		for _, l := range lines {
 			l = strings.TrimSpace(l)
-			if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "-") {
-				continue
+			if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "-") || strings.Contains(l, "://") || strings.HasPrefix(l, "git+") {
+				continue // comments, options, and URL/VCS requirements have no plain name
 			}
 			if m := pipName.FindString(l); m != "" {
 				keep(m)
@@ -158,10 +187,14 @@ func parse(k, content string, added []string, tracked bool) []string {
 		sections := tomlSections(content)
 		for _, l := range lines {
 			t := strings.TrimSpace(l)
+			if m := cargoDepTable.FindStringSubmatch(t); m != nil {
+				keep(m[1]) // [dependencies.serde] declares serde
+				continue
+			}
 			if t == "" || strings.HasPrefix(t, "[") || strings.HasPrefix(t, "#") || !strings.Contains(t, "=") {
 				continue
 			}
-			if !cargoDepSection(sections[t]) {
+			if !removedSide && !cargoDepSection(sections[t]) {
 				continue
 			}
 			keep(strings.Trim(strings.TrimSpace(strings.SplitN(t, "=", 2)[0]), `"`))
@@ -171,8 +204,9 @@ func parse(k, content string, added []string, tracked bool) []string {
 }
 
 var (
-	jsonKey = regexp.MustCompile(`^\s*"([^"]+)"\s*:\s*"[^"]*"`)
-	pipName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-]*`)
+	cargoDepTable = regexp.MustCompile(`^\[(?:.+\.)?(?:dev-|build-)?dependencies\.([A-Za-z0-9_\-]+)\]$`)
+	jsonKey       = regexp.MustCompile(`^\s*"([^"]+)"\s*:\s*"[^"]*"`)
+	pipName       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-]*`)
 )
 
 // npmDeps lists the names in the dependency sections of package.json.
@@ -187,6 +221,27 @@ func npmDeps(content string) map[string]bool {
 		if json.Unmarshal(pkg[sec], &m) == nil {
 			for name := range m {
 				out[name] = true
+			}
+		}
+	}
+	return out
+}
+
+// goModBlocks maps each trimmed line inside a go.mod block to the block's
+// directive (require, replace, exclude, retract).
+func goModBlocks(content string) map[string]string {
+	out := map[string]string{}
+	block := ""
+	for _, l := range strings.Split(content, "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasSuffix(t, "(") && len(strings.Fields(t)) == 2:
+			block = strings.Fields(t)[0]
+		case t == ")":
+			block = ""
+		case block != "":
+			if _, ok := out[t]; !ok {
+				out[t] = block
 			}
 		}
 	}

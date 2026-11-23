@@ -80,3 +80,17 @@ func TestReplayAfterRestore(t *testing.T) {
 		t.Fatalf("after replay: %d notes, want 2 (nothing lost, nothing doubled)", got)
 	}
 }
+
+func TestEnrichOnlyFreshEndOfTurnEvents(t *testing.T) {
+	now := time.Now()
+	old := event.Event{Kind: event.AssistantMessage, At: now.Add(-time.Hour), Project: t.TempDir()}
+	enrich(&old, now)
+	if old.Changed != nil {
+		t.Fatal("an old event was given today's git state")
+	}
+	prompt := event.Event{Kind: event.UserPrompt, At: now, Project: t.TempDir()}
+	enrich(&prompt, now)
+	if prompt.Changed != nil {
+		t.Fatal("a prompt was enriched")
+	}
+}

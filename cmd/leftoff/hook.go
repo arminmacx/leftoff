@@ -10,9 +10,6 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff-mem/internal/client"
 	"github.com/arminmacx/leftoff-mem/internal/current"
-	"github.com/arminmacx/leftoff-mem/internal/deps"
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
 	"github.com/arminmacx/leftoff-mem/internal/privacy"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
@@ -51,7 +48,7 @@ func runHook(dir string, args []string) error {
 		return err
 	}
 	in.HookEventName = args[1] // trust our own registration over the payload
-	events := in.Events(os.Getenv("CLAUDE_PROJECT_DIR"), time.Now(), endOfTurn)
+	events := in.Events(os.Getenv("CLAUDE_PROJECT_DIR"), time.Now())
 
 	sp, err := spool.Open(dir)
 	if err != nil {
@@ -107,12 +104,6 @@ func runHook(dir string, args []string) error {
 	default:
 		return helper.Ensure(ctx, dir, addr, 0)
 	}
-}
-
-// endOfTurn lists uncommitted files and dependencies added to manifests.
-func endOfTurn(project string) ([]event.ChangedFile, []event.Dependency) {
-	changed := gitinfo.Changed(project)
-	return changed, deps.Added(changed)
 }
 
 func logHookError(dir string, args []string, err error) {

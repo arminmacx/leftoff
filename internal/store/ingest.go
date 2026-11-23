@@ -270,10 +270,12 @@ func (in *ingestTx) addChangedFiles(ref sessionRef, e event.Event, eventID int64
 			return eventID, err
 		}
 	}
+	turnEnd := e.At.Add(changedSlack).UTC().UnixMilli()
 	added := 0
 	for _, c := range e.Changed {
 		p := filepath.ToSlash(c.Path)
-		if c.ModTime.UTC().UnixMilli() < turnStart || p == "" || len(p) > MaxProjectBytes {
+		mod := c.ModTime.UTC().UnixMilli()
+		if mod < turnStart || mod > turnEnd || p == "" || len(p) > MaxProjectBytes {
 			continue
 		}
 		var exists int
@@ -301,6 +303,10 @@ func (in *ingestTx) addChangedFiles(ref sessionRef, e event.Event, eventID int64
 	_, err = in.tx.ExecContext(in.ctx, `UPDATE events SET id = ? WHERE id = ?`, newID, eventID)
 	return newID, err
 }
+
+// changedSlack: files changed this long after a turn ended still count for
+// it (the agent's last write and the end-of-turn event are not instantaneous).
+const changedSlack = 2 * time.Second
 
 // turnStart is the time of the prompt that began the turn ending at
 // eventID (0 if unknown).
@@ -523,16 +529,21 @@ func (in *ingestTx) newDependencies(ref sessionRef, e event.Event, eventID, at i
 		}
 	}
 	byManifest := map[string][]string{}
+	known := map[string]map[string]bool{} // manifest -> dependency names already noted
 	var order []string
 	for _, d := range e.Deps {
 		m := filepath.ToSlash(d.Manifest)
 		if !touched[m] {
 			continue
 		}
-		key := "dep:" + RelativePath(ref.project, m) + ":" + d.Name
-		if exists, err := in.ruleNoteExists(ref, key); err != nil {
-			return nil, err
-		} else if exists {
+		if known[m] == nil {
+			k, err := in.notedDeps(ref, RelativePath(ref.project, m))
+			if err != nil {
+				return nil, err
+			}
+			known[m] = k
+		}
+		if known[m][d.Name] {
 			continue
 		}
 		if _, ok := byManifest[m]; !ok {
@@ -565,7 +576,9 @@ func (in *ingestTx) newDependencies(ref sessionRef, e event.Event, eventID, at i
 			if err != nil {
 				return ids, err
 			}
-			ids = append(ids, id)
+			if id != 0 {
+				ids = append(ids, id)
+			}
 			continue
 		}
 		for _, name := range names {
@@ -592,6 +605,30 @@ func (in *ingestTx) newDependencies(ref sessionRef, e event.Event, eventID, at i
 	return ids, nil
 }
 
+// notedDeps returns the dependency names of a manifest that already have a
+// note, whether one each ("dep:<manifest>:<name>") or combined
+// ("dep:<manifest>:<a>,<b>,…").
+func (in *ingestTx) notedDeps(ref sessionRef, manifest string) (map[string]bool, error) {
+	prefix := "dep:" + manifest + ":"
+	rows, err := in.tx.QueryContext(in.ctx, `SELECT rule_key FROM notes WHERE user_id = ? AND project_id = ? AND substr(rule_key, 1, ?) = ?`,
+		in.userID, ref.projectID, len(prefix), prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		for _, name := range strings.Split(strings.TrimPrefix(key, prefix), ",") {
+			out[name] = true
+		}
+	}
+	return out, rows.Err()
+}
+
 // sentenceMentioning returns the first sentence of text that names word,
 // which is usually the agent's reason for adding it.
 func sentenceMentioning(text, word string) string {
@@ -606,10 +643,32 @@ func sentenceMentioning(text, word string) string {
 		if i < len(flat) {
 			stop = i + 1
 		}
-		if s := strings.TrimSpace(flat[start:stop]); strings.Contains(s, word) {
+		if s := strings.TrimSpace(flat[start:stop]); containsWord(s, word) {
 			return privacy.Truncate(s, MaxErrorLineRunes)
 		}
 		start = stop
 	}
 	return ""
+}
+
+// containsWord reports whether word appears in s not as part of a longer
+// name ("ms" is not in "items").
+func containsWord(s, word string) bool {
+	isNameChar := func(b byte) bool {
+		return b == '_' || b == '-' || b == '/' || b == '.' || b == '@' ||
+			(b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+	}
+	for i := 0; ; {
+		j := strings.Index(s[i:], word)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(word)
+		before := start == 0 || !isNameChar(s[start-1]) || s[start-1] == '.' && (start < 2 || !isNameChar(s[start-2]))
+		after := end == len(s) || !isNameChar(s[end]) || s[end] == '.' && (end+1 == len(s) || !isNameChar(s[end+1]))
+		if before && after {
+			return true
+		}
+		i = start + 1
+	}
 }
