@@ -130,11 +130,11 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	return nil
 }
 
-func disconnectCommand(args []string) error {
+func disconnectCommand(dir string, args []string) error {
 	fs := flag.NewFlagSet("disconnect", flag.ContinueOnError)
 	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
 	if len(args) > 0 && args[0] == copilot.Tool {
-		return disconnectCopilot(args[1:])
+		return disconnectCopilot(dir, args[1:])
 	}
 	if len(args) == 0 || args[0] != claudecode.Tool {
 		return errors.New("usage: leftoff disconnect claude-code [-settings file]\n       leftoff disconnect copilot-cli [-hooks-dir dir]")

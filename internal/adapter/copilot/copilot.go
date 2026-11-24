@@ -376,3 +376,34 @@ func Connected(hooksDir string) bool {
 	data, err := os.ReadFile(filepath.Join(hooksDir, HooksFileName))
 	return err == nil && strings.Contains(string(data), HookMarker)
 }
+
+// rememberedHooksDirFile, in leftoff's data folder, holds the hooks folder
+// "leftoff connect copilot-cli" wrote to. The helper checks that folder
+// rather than its own COPILOT_HOME, which may differ from the user's shell
+// (it is often started by another tool's hook).
+const rememberedHooksDirFile = "copilot-hooks-dir"
+
+// RememberHooksDir records hooksDir as the folder leftoff is connected in;
+// "" forgets it.
+func RememberHooksDir(dataDir, hooksDir string) error {
+	path := filepath.Join(dataDir, rememberedHooksDirFile)
+	if hooksDir == "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(hooksDir), 0o600)
+}
+
+// ConnectedHooksDir is the hooks folder leftoff was connected in, or the
+// default folder when it hasn't been recorded.
+func ConnectedHooksDir(dataDir string) (string, error) {
+	if b, err := os.ReadFile(filepath.Join(dataDir, rememberedHooksDirFile)); err == nil && len(b) > 0 {
+		return string(b), nil
+	}
+	return HooksDir()
+}

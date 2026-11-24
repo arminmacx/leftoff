@@ -210,7 +210,7 @@ func (srv *Server) tools(w http.ResponseWriter, r *http.Request) {
 		srv.fail(w, r, err)
 		return
 	}
-	hooksDir, err := copilot.HooksDir()
+	hooksDir, err := copilot.ConnectedHooksDir(srv.store.Dir())
 	if err != nil {
 		srv.fail(w, r, err)
 		return

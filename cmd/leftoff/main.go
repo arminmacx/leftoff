@@ -99,7 +99,7 @@ func run(args []string, logger *slog.Logger) error {
 	case "connect":
 		return connectCommand(dir, *dataDir != "", rest[1:])
 	case "disconnect":
-		return disconnectCommand(rest[1:])
+		return disconnectCommand(dir, rest[1:])
 	case "bench":
 		return benchCommand(rest[1:])
 	case "ui":

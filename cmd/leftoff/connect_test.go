@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +50,7 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 		t.Fatal("no backup written")
 	}
 
-	if err := disconnectCommand([]string{"claude-code", "-settings", path}); err != nil {
+	if err := disconnectCommand(t.TempDir(), []string{"claude-code", "-settings", path}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(path)
@@ -103,5 +104,28 @@ func TestConnectKeepsSymlinkedSettings(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(target); !strings.Contains(string(data), hookMarker) {
 		t.Fatal("hooks not written to the symlink target")
+	}
+}
+
+func TestConnectCopilotRemembersItsFolder(t *testing.T) {
+	data, hooks := t.TempDir(), filepath.Join(t.TempDir(), "custom-hooks")
+	t.Setenv("COPILOT_HOME", "") // the dashboard's environment may not match the user's shell
+	if err := connectCommand(data, true, []string{"copilot-cli", "-hooks-dir", hooks, "-no-mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if !copilot.Connected(hooks) {
+		t.Fatal("hooks file not written")
+	}
+	if got, _ := copilot.ConnectedHooksDir(data); got != hooks {
+		t.Fatalf("remembered folder %q, want %q", got, hooks)
+	}
+	if err := disconnectCommand(data, []string{"copilot-cli"}); err != nil {
+		t.Fatal(err)
+	}
+	if copilot.Connected(hooks) {
+		t.Fatal("hooks file still there after disconnect")
+	}
+	if got, _ := copilot.ConnectedHooksDir(data); got == hooks {
+		t.Fatal("folder still remembered after disconnect")
 	}
 }

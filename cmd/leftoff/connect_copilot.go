@@ -22,9 +22,13 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	hdir, err := copilotHooksDir(*hooksDir)
-	if err != nil {
-		return err
+	hdir := *hooksDir
+	if hdir == "" {
+		d, err := copilot.HooksDir()
+		if err != nil {
+			return err
+		}
+		hdir = d
 	}
 	exe, err := executable()
 	if err != nil {
@@ -63,6 +67,9 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 		return err
 	}
 	fmt.Println("hooks written to", path)
+	if err := copilot.RememberHooksDir(dir, hdir); err != nil {
+		return err
+	}
 
 	if *noMCP {
 		return nil
@@ -87,18 +94,25 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 	return nil
 }
 
-func disconnectCopilot(args []string) error {
+func disconnectCopilot(dir string, args []string) error {
 	fs := flag.NewFlagSet("disconnect", flag.ContinueOnError)
 	hooksDir := fs.String("hooks-dir", "", "Copilot CLI hooks folder (default $COPILOT_HOME/hooks or ~/.copilot/hooks)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	hdir, err := copilotHooksDir(*hooksDir)
-	if err != nil {
-		return err
+	hdir := *hooksDir
+	if hdir == "" {
+		d, err := copilot.ConnectedHooksDir(dir)
+		if err != nil {
+			return err
+		}
+		hdir = d
 	}
 	path := filepath.Join(hdir, copilot.HooksFileName)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := copilot.RememberHooksDir(dir, ""); err != nil {
 		return err
 	}
 	fmt.Println("hooks removed from", hdir)
@@ -110,11 +124,4 @@ func disconnectCopilot(args []string) error {
 		}
 	}
 	return nil
-}
-
-func copilotHooksDir(flagValue string) (string, error) {
-	if flagValue != "" {
-		return flagValue, nil
-	}
-	return copilot.HooksDir()
 }
