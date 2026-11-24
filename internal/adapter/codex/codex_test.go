@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -89,5 +90,16 @@ func TestStillRunningCommandHasNoOutcome(t *testing.T) {
 	ok, _, found := outcome("Chunk ID: a1\nWall time: 10.0 seconds\nProcess running with session ID 42\nOutput:\nPASS so far\n")
 	if !found || ok != nil {
 		t.Fatalf("still running: ok=%v found=%v", ok, found)
+	}
+}
+
+func TestShellReadsBecomeFileReads(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ev := read(t, "PostToolUse", `{"session_id":"s1","turn_id":"t1","cwd":"`+dir+`","tool_name":"Bash","tool_input":{"command":"sed -n '1,200p' main.go"},"tool_response":"package main\n","tool_use_id":"c1"}`).Events
+	if len(ev) != 2 || ev[0].Kind != event.ToolCall || ev[1].Kind != event.FileRead || ev[1].Path != filepath.Join(dir, "main.go") || ev[1].Turn != "t1" || ev[1].Session != "s1" {
+		t.Fatalf("events: %+v", ev)
 	}
 }

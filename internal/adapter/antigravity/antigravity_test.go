@@ -144,3 +144,12 @@ func TestCommandOutcomeStepWrittenTwice(t *testing.T) {
 		t.Fatalf("finished on its second line: %v %q %v", ok, out, found)
 	}
 }
+
+func TestShellReadsBecomeFileReads(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "a.go"), "package a\n")
+	ev := read(t, "PostToolUse", `{"conversationId":"c1","cwd":"`+dir+`","workspacePaths":["`+dir+`"],"hookEventName":"PostToolUse","stepIdx":3,"error":"","toolCall":{"args":{"CommandLine":"cat a.go"},"name":"run_command"}}`).Events
+	if len(ev) != 2 || ev[1].Kind != event.FileRead || ev[1].Path != filepath.Join(dir, "a.go") {
+		t.Fatalf("events: %+v", ev)
+	}
+}

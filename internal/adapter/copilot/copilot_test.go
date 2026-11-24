@@ -177,3 +177,18 @@ func TestOutputs(t *testing.T) {
 		t.Fatalf("saved output: %s", out)
 	}
 }
+
+func TestShellReadsBecomeFileReads(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "a.go"), "package a\n")
+	ev := read(t, "postToolUse", `{"sessionId":"s1","cwd":"`+dir+`","toolName":"bash","toolArgs":{"command":"head -n 20 a.go"},"toolResult":{"resultType":"success","textResultForLlm":"package a\n<shellId: 0 completed with exit code 0>"}}`, nil)
+	if len(ev) != 2 || ev[1].Kind != event.FileRead || ev[1].Path != filepath.Join(dir, "a.go") || ev[1].Tool != Tool {
+		t.Fatalf("events: %+v", ev)
+	}
+	// The same rule as the other tools: a failed command line (its status
+	// is the last part's) still read the files.
+	ev = read(t, "postToolUse", `{"sessionId":"s1","cwd":"`+dir+`","toolName":"bash","toolArgs":{"command":"cat a.go | grep missing"},"toolResult":{"resultType":"success","textResultForLlm":"\n<shellId: 0 completed with exit code 1>"}}`, nil)
+	if len(ev) != 2 || *ev[0].OK || ev[1].Kind != event.FileRead {
+		t.Fatalf("failed command: %+v", ev)
+	}
+}

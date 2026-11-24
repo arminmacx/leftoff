@@ -113,6 +113,7 @@ func (in Input) toolEvents(e event.Event) []event.Event {
 	}
 	_ = json.Unmarshal(in.ToolInput, &ti) // other shapes simply yield empty fields
 	e.ToolName = in.ToolName
+	base := e
 	switch in.ToolName {
 	case "Bash": // every shell tool is reported as Bash
 		if ti.Command == "" {
@@ -129,7 +130,8 @@ func (in Input) toolEvents(e event.Event) []event.Event {
 				e.TranscriptSize = info.Size()
 			}
 		}
-		return []event.Event{e}
+		// Codex has no file-reading tool: reads happen through the shell.
+		return append([]event.Event{e}, adapter.ShellReadEvents(base, ti.Command, in.Cwd)...)
 	case "apply_patch":
 		var resp string
 		_ = json.Unmarshal(in.ToolResponse, &resp)

@@ -150,6 +150,8 @@ func (in Input) toolEvent(call *adapter.Call, e event.Event) error {
 				e.TranscriptSize = info.Size()
 			}
 		}
+		call.Events = append([]event.Event{e}, adapter.ShellReadEvents(e, args.CommandLine, in.Cwd)...)
+		return nil
 	default:
 		return nil
 	}

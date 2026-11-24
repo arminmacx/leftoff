@@ -199,7 +199,9 @@ func (in Input) toolEvents(base event.Event, ok bool) []event.Event {
 		if !ok {
 			e.Text = privacy.Tail(privacy.Clean(output), claudecode.MaxErrorRunes)
 		}
-		return []event.Event{e}
+		// Reads count even when the command line failed overall: its exit
+		// status is only the last part's, and only existing files are kept.
+		return append([]event.Event{e}, adapter.ShellReadEvents(e, args.Command, in.Cwd)...)
 	}
 	return nil
 }
