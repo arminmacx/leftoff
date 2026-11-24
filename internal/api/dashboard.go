@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff-mem/internal/filedesc"
@@ -14,6 +16,9 @@ import (
 
 // charsPerToken estimates tokens for the preview (about 4 characters each).
 const charsPerToken = 4
+
+// maxGraphDays caps the graph's time window (100 years), so the date can't overflow.
+const maxGraphDays = 36500
 
 // securityHeaders apply to every response: the dashboard loads only its
 // own files and can't be framed by another site.
@@ -208,4 +213,28 @@ func (srv *Server) tools(w http.ResponseWriter, r *http.Request) {
 		ID: claudecode.Tool, Name: "Claude Code", Connected: claudecode.Connected(path), Where: path,
 		Connect: "leftoff connect " + claudecode.Tool,
 	}}})
+}
+
+// graph returns the memory graph: GET /api/v1/graph[?project=<key>][&days=<n>]
+// (days=0 or missing means all time).
+func (srv *Server) graph(w http.ResponseWriter, r *http.Request) {
+	days, ok := intParam(w, r, "days", 0)
+	if !ok {
+		return
+	}
+	if days > maxGraphDays {
+		writeError(w, http.StatusBadRequest, "days can be at most "+strconv.Itoa(maxGraphDays))
+		return
+	}
+	srv.catchUp(r)
+	q := store.GraphQuery{Project: r.URL.Query().Get("project")}
+	if days > 0 {
+		q.Since = time.Now().AddDate(0, 0, -days)
+	}
+	g, err := srv.store.MemoryGraph(r.Context(), store.LocalUserID, q)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
 }

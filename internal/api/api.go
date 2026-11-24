@@ -69,6 +69,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/snapshots", srv.takeSnapshot)
 	mux.HandleFunc("POST /api/v1/check", srv.check)
 	mux.HandleFunc("GET /api/v1/tools", srv.tools)
+	mux.HandleFunc("GET /api/v1/graph", srv.graph)
 	uiRoutes(mux, srv.ui)
 	return securityHeaders(localOnly(mux))
 }

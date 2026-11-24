@@ -190,3 +190,24 @@ func TestSearchOffsetAndProjectOrder(t *testing.T) {
 		t.Fatalf("newest project not first: %+v", list.Projects)
 	}
 }
+
+func TestGraphEndpoint(t *testing.T) {
+	h, s := newDashboard(t)
+	seed(t, s)
+	w := do(t, h, "GET", "/api/v1/graph", "")
+	var g store.Graph
+	if err := json.Unmarshal(w.Body.Bytes(), &g); w.Code != 200 || err != nil {
+		t.Fatalf("graph: %d %v %s", w.Code, err, w.Body)
+	}
+	if len(g.Nodes) == 0 || len(g.Edges) == 0 {
+		t.Fatalf("empty graph from seeded data: %s", w.Body)
+	}
+	if w := do(t, h, "GET", "/api/v1/graph?project=/p/app&days=7", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"kind":"project"`) {
+		t.Fatalf("one project, last week: %d %s", w.Code, w.Body)
+	}
+	for _, bad := range []string{"days=x", "days=-1", "days=1000000000000"} {
+		if w := do(t, h, "GET", "/api/v1/graph?"+bad, ""); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", bad, w.Code)
+		}
+	}
+}

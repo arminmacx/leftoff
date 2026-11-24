@@ -59,6 +59,12 @@ const ICONS = {
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   plug: '<path d="M9 3.5v4M15 3.5v4M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0z"/><path d="M12 16v4.5"/>',
   line: '<path d="M4 7h16M4 12h10M4 17h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  play: '<path d="M8 5.5v13l10-6.5z"/>',
+  pause: '<path d="M9 5.5v13M15 5.5v13"/>',
+  minus: '<path d="M5 12h14"/>',
+  fit: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
+  graph: '<circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="17" r="2.6"/><path d="M8 8l2.8 7M16.4 7.6 13.3 14.8M8.2 7h7.6"/>',
   // note types
   change: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
   bugfix: '<path d="M8.5 9.5h7v5a3.5 3.5 0 0 1-7 0z"/><path d="M12 9.5v8.5M8.5 12.5H5M19 12.5h-3.5M9 6.5l1.5 2.5M15 6.5 13.5 9M5.5 17.5l3-1.2M18.5 17.5l-3-1.2"/>',
@@ -474,10 +480,12 @@ async function projectView(key) {
       h("div", { class: "top" },
         h("div", {}, h("span", { class: "path" }, p.key),
           h("div", { class: "tools" }, p.tools.map((t) => h("span", { class: "pill" }, t)))),
-        h("div", { class: "share" },
-          h("div", { class: "txt" }, h("strong", { id: "share-label" }, "Share between tools"),
-            h("span", { id: "share-help" }, p.shared ? "Every tool reads this project's memory" : "Each tool reads only its own")),
-          sw)),
+        h("div", { class: "hstack" },
+          h("a", { class: "btn", href: "#/graph?project=" + encodeURIComponent(p.key) + "&days=0" }, icon("graph"), "Graph"),
+          h("div", { class: "share" },
+            h("div", { class: "txt" }, h("strong", { id: "share-label" }, "Share between tools"),
+              h("span", { id: "share-help" }, p.shared ? "Every tool reads this project's memory" : "Each tool reads only its own")),
+            sw))),
       h("div", { class: "stats" },
         stat("Last active", ago(p.last_at)),
         stat("Notes", p.notes),
@@ -721,12 +729,16 @@ async function settingsView() {
   drawSnaps();
 }
 
+// helpers the graph page (graph.js, loaded on demand) builds with
+const graphCtx = { h, icon, api, main, setTitle, typePill, empty, problem, projectHref, noteHref, baseName, ago, fullTime, plural, TYPE_LABEL,
+  loadProjects: async () => { const p = await loadProjects(); drawRail(); return p; } };
+
 // ---------- router ----------
 async function render() {
   const raw = location.hash.slice(1) || "/";
   const [path, query] = raw.split("?");
   const params = new URLSearchParams(query || "");
-  const nav = path === "/settings" ? "settings" : path === "/search" ? "search" : path === "/" || path === "" ? "home" : "";
+  const nav = { "/settings": "settings", "/search": "search", "/graph": "graph", "/": "home", "": "home" }[path] || "";
   document.querySelectorAll("[data-nav]").forEach((a) => a.removeAttribute("aria-current"));
   if (nav) document.querySelector(`[data-nav="${nav}"]`)?.setAttribute("aria-current", "page");
   $("#side").classList.remove("open");
@@ -740,6 +752,7 @@ async function render() {
     else if (path.startsWith("/p/")) await projectView(decodeURIComponent(path.slice(3)));
     else if (path.startsWith("/n/")) await noteView(path.slice(3));
     else if (path === "/settings") await settingsView();
+    else if (path === "/graph") await (await import("./graph.js")).mount(graphCtx, params);
     else {
       setTitle("Not found");
       main.replaceChildren(h("div", { class: "page" }, h("section", { class: "panel" },
