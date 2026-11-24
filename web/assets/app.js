@@ -248,7 +248,8 @@ function entry(n, { where = "", flat = false } = {}) {
     h("span", { class: "what" },
       rich(n.title, "span", "t"),
       n.excerpt ? rich(n.excerpt, "span", "x") : null,
-      where ? h("span", { class: "meta" }, typePill(n.type), where) : null),
+      where ? h("span", { class: "meta" }, typePill(n.type), where,
+        n.match === "meaning" ? h("span", { class: "pill meaning", title: "Found by meaning: this note doesn't contain all the words you searched for" }, "by meaning") : null) : null),
     h("span", { class: "time", title: fullTime(n.created_at) }, flat ? shortAgo(n.created_at) : clock(n.created_at)));
 }
 // appendByDay adds entries under day headings, continuing the last day.
@@ -642,7 +643,7 @@ async function noteView(id) {
 }
 
 async function settingsView() {
-  let [prefs, snaps, { tools }, health] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health"), loadProjects().catch(() => null)]);
+  let [prefs, snaps, { tools }, health, meaning] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health"), api("/meaning").catch(() => null), loadProjects().catch(() => null)]);
   drawRail();
   setTitle("Settings");
   const warning = prefs.warning; delete prefs.warning;
@@ -658,6 +659,24 @@ async function settingsView() {
     const show = lineSw.getAttribute("aria-checked") !== "true";
     if (await savePrefs({ ...prefs, hide_saved_line: !show }, show ? "The saved line is back" : "The saved line is hidden")) lineSw.setAttribute("aria-checked", String(show));
   });
+
+  const meaningSw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!prefs.meaning_search_off), "aria-labelledby": "meaning-label" });
+  const meaningState = h("p", { class: "status", role: "status" });
+  const drawMeaning = () => {
+    meaningState.textContent = prefs.meaning_search_off
+      ? "Off: searches match your words only."
+      : !meaning ? "On. The indexing status couldn't be read just now."
+      : `${meaning.indexed} of ${plural(meaning.total, "note", "notes")} indexed. The model is built into leftoff; nothing is downloaded or sent anywhere.`;
+  };
+  meaningSw.addEventListener("click", async () => {
+    const on = meaningSw.getAttribute("aria-checked") !== "true";
+    if (await savePrefs({ ...prefs, meaning_search_off: !on }, on ? "Search by meaning is on" : "Search by meaning is off")) {
+      meaningSw.setAttribute("aria-checked", String(on));
+      meaning = await api("/meaning").catch(() => null);
+      drawMeaning();
+    }
+  });
+  drawMeaning();
 
   const folders = h("div", { class: "grid", style: "gap: 8px" });
   const drawFolders = () => folders.replaceChildren(...(prefs.ignored_projects.length
@@ -718,6 +737,8 @@ async function settingsView() {
           t.connected ? h("span", { class: "pill ok" }, "Connected") : h("button", { class: "btn", type: "button", onclick: () => copyText(t.connect, "Command") }, "Copy the command")))),
       setting("line", "After each task", "A short green line in Claude Code saying what was saved",
         h("div", { class: "hstack" }, lineSw, h("span", { id: "line-label" }, "Show the saved line"))),
+      setting("search", "Search by meaning", "Also finds notes that say the same thing in other words; weak matches are never shown",
+        h("div", { class: "hstack" }, meaningSw, h("span", { id: "meaning-label" }, "Search by meaning")), meaningState),
       setting("lock", "Private folders", "Nothing from sessions in these folders, or inside them, is recorded or shown to an AI",
         folders, folderForm, folderErr),
       setting("shield", "Data safety", "Notes are on disk before leftoff confirms them; a damaged database restores itself",

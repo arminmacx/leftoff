@@ -25,6 +25,9 @@ type Settings struct {
 	// Ignored are project folders whose sessions are never captured
 	// (subfolders included).
 	Ignored []string `json:"ignored_projects"`
+	// MeaningSearchOff turns off search by meaning: no notes are indexed
+	// and searches use keywords only. On by default.
+	MeaningSearchOff bool `json:"meaning_search_off"`
 }
 
 var mu sync.Mutex // one writer at a time within a process

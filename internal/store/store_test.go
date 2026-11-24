@@ -24,7 +24,7 @@ func testDir(t *testing.T) string {
 	return d
 }
 
-func openTest(t *testing.T, dir string) *Store {
+func openTest(t testing.TB, dir string) *Store {
 	t.Helper()
 	s, err := Open(context.Background(), Options{Dir: dir, Logger: quietLogger()})
 	if err != nil {

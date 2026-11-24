@@ -407,6 +407,11 @@ type SearchQuery struct {
 	Tool    string
 	Limit   int
 	Offset  int // results to skip, for "show more"
+	// Vector, when set, adds search by meaning: notes whose vector from
+	// Model scores at least MinScore, merged with the keyword results.
+	Vector   []float32
+	Model    string
+	MinScore float32
 }
 
 // SearchHit is one compact result row: enough to decide whether to fetch the note.
@@ -418,6 +423,7 @@ type SearchHit struct {
 	Title     string    `json:"title"`
 	Excerpt   string    `json:"excerpt"` // start of the body, one line
 	CreatedAt time.Time `json:"created_at"`
+	Match     string    `json:"match,omitempty"` // with meaning search: keyword, meaning or both
 }
 
 // excerptRunes caps a search hit's excerpt.
@@ -457,6 +463,12 @@ func (s *Store) Search(ctx context.Context, userID int64, q SearchQuery) ([]Sear
 	if q.Type != "" && !validType(q.Type) {
 		return nil, invalid("type must be one of %s", strings.Join(NoteTypes, ", "))
 	}
+	if q.Offset < 0 {
+		return nil, invalid("offset must be 0 or more")
+	}
+	if len(q.Vector) > 0 && strings.TrimSpace(q.Text) != "" {
+		return s.fusedSearch(ctx, userID, q, limit)
+	}
 
 	var sb strings.Builder
 	args := []any{}
@@ -490,9 +502,6 @@ WHERE n.user_id = ?`)
 		sb.WriteString(` ORDER BY n.created_at DESC, n.id DESC`)
 	}
 	sb.WriteString(` LIMIT ? OFFSET ?`)
-	if q.Offset < 0 {
-		return nil, invalid("offset must be 0 or more")
-	}
 	args = append(args, limit, q.Offset)
 
 	rows, err := s.db.QueryContext(ctx, sb.String(), args...)

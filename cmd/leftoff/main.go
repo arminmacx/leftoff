@@ -18,6 +18,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/api"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
 	"github.com/arminmacx/leftoff-mem/internal/ingest"
+	"github.com/arminmacx/leftoff-mem/internal/meaning"
 	"github.com/arminmacx/leftoff-mem/internal/paths"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
@@ -176,9 +177,10 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 	}
 
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() { defer workers.Done(); s.RunBackups(ctx) }()
 	go func() { defer workers.Done(); ingester.Run(ctx) }()
+	go func() { defer workers.Done(); meaning.Run(ctx, s, logger) }()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {

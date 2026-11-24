@@ -11,8 +11,10 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff-mem/internal/embed"
 	"github.com/arminmacx/leftoff-mem/internal/filedesc"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
+	"github.com/arminmacx/leftoff-mem/internal/meaning"
 	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
@@ -264,4 +266,18 @@ func (srv *Server) graph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, g)
+}
+
+// meaningStatus reports search by meaning: whether it is on and how many
+// notes are indexed. (Kept out of /settings, whose body is saved back.)
+func (srv *Server) meaningStatus(w http.ResponseWriter, r *http.Request) {
+	done, total, err := srv.store.VectorProgress(r.Context(), embed.ModelName)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": meaning.Enabled(srv.store.Dir()), "indexed": done, "total": total,
+		"model": embed.ModelName, "loaded": embed.Loaded(),
+	})
 }

@@ -148,6 +148,23 @@ CREATE TRIGGER projects_seq AFTER UPDATE ON projects BEGIN
 	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
 END;
 `,
+	// 6: vectors for search by meaning. Derived data, rebuilt by the
+	// indexer: deliberately no change_seq triggers, so indexing never makes
+	// a snapshot necessary. A note's vector goes when its text changes.
+	`
+CREATE TABLE note_vectors (
+	note_id INTEGER PRIMARY KEY,
+	model   TEXT    NOT NULL,
+	vec     BLOB    NOT NULL
+);
+CREATE TRIGGER note_vectors_on_edit AFTER UPDATE OF title, body ON notes
+WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
+	DELETE FROM note_vectors WHERE note_id = old.id;
+END;
+CREATE TRIGGER note_vectors_on_delete AFTER DELETE ON notes BEGIN
+	DELETE FROM note_vectors WHERE note_id = old.id;
+END;
+`,
 }
 
 // SchemaVersion is the version this build writes.

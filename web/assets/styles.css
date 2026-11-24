@@ -187,6 +187,7 @@ main { padding: 24px 28px 72px; min-width: 0; }
 .pill.ok { color: var(--up); border-color: color-mix(in srgb, var(--up) 35%, transparent); background: color-mix(in srgb, var(--up) 8%, transparent); }
 .pill.ok::before, .pill.type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.type { color: var(--tc); border-color: color-mix(in srgb, var(--tc) 35%, transparent); background: color-mix(in srgb, var(--tc) 9%, transparent); }
+.pill.meaning { color: var(--brand); border-color: var(--brand-line); background: var(--brand-wash); }
 
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 16px 20px; }
 .stat { display: grid; gap: 3px; min-width: 0; }

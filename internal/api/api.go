@@ -17,6 +17,7 @@ import (
 
 	"github.com/arminmacx/leftoff-mem/internal/filedesc"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
+	"github.com/arminmacx/leftoff-mem/internal/meaning"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
@@ -70,6 +71,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/check", srv.check)
 	mux.HandleFunc("GET /api/v1/tools", srv.tools)
 	mux.HandleFunc("GET /api/v1/graph", srv.graph)
+	mux.HandleFunc("GET /api/v1/meaning", srv.meaningStatus)
 	uiRoutes(mux, srv.ui)
 	return securityHeaders(localOnly(mux))
 }
@@ -299,6 +301,13 @@ func (srv *Server) search(w http.ResponseWriter, r *http.Request) {
 		sq.Offset = n
 	}
 	srv.catchUp(r)
+	sq, err := meaning.Query(r.Context(), srv.store.Dir(), sq)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return // the client gave up on this search
+		}
+		srv.log.Error("search by meaning unavailable; keyword results only", "err", err)
+	}
 	hits, err := srv.store.Search(r.Context(), store.LocalUserID, sq)
 	if err != nil {
 		srv.fail(w, r, err)
