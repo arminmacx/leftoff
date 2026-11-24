@@ -103,8 +103,8 @@ func TestServerModeFlow(t *testing.T) {
 	if w := do(t, h, "GET", "/api/v1/health", "", bearer(key)); w.Code != 200 {
 		t.Fatalf("device health: %d", w.Code)
 	}
-	for _, c := range [][2]string{{"GET", "/api/v1/projects"}, {"GET", "/api/v1/devices"}, {"DELETE", "/api/v1/notes/1"}, {"GET", "/api/v1/settings"}} {
-		if w := do(t, h, c[0], c[1], "", bearer(key)); w.Code != 403 {
+	for _, c := range [][2]string{{"GET", "/api/v1/projects"}, {"GET", "/api/v1/devices"}, {"DELETE", "/api/v1/notes/1"}, {"PUT", "/api/v1/settings"}} {
+		if w := do(t, h, c[0], c[1], "{}", bearer(key)); w.Code != 403 {
 			t.Errorf("device %s %s: %d", c[0], c[1], w.Code)
 		}
 	}

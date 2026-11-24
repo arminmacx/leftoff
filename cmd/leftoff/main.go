@@ -22,6 +22,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/ingest"
 	"github.com/arminmacx/leftoff-mem/internal/meaning"
 	"github.com/arminmacx/leftoff-mem/internal/paths"
+	"github.com/arminmacx/leftoff-mem/internal/remote"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 	"github.com/arminmacx/leftoff-mem/internal/tlscert"
@@ -55,6 +56,8 @@ Usage:
   leftoff serve [-addr host:port]     run the local memory service (started automatically by hooks)
   leftoff serve -server [-addr :port] run the LAN server (HTTPS, admin login, device keys; port 47475)
   leftoff server reset-admin          on the server machine: new admin password and recovery code
+  leftoff pair [-name n] <code>       connect this computer to a leftoff server (code from its page)
+  leftoff unpair                      stop using the server; this computer uses its local memory again
   leftoff connect claude-code         add leftoff's hooks and MCP server to Claude Code
   leftoff disconnect claude-code      remove them again
   leftoff connect copilot-cli         add leftoff's hooks and MCP server to GitHub Copilot CLI
@@ -114,6 +117,10 @@ func run(args []string, logger *slog.Logger) error {
 		return serve(dir, *dataDir != "" || os.Getenv(paths.EnvDataDir) != "", rest[1:], logger)
 	case "db":
 		return dbCommand(dir, rest[1:], logger)
+	case "pair":
+		return pairCommand(dir, rest[1:])
+	case "unpair":
+		return unpairCommand(dir)
 	case "server":
 		if *dataDir == "" && os.Getenv(paths.EnvDataDir) == "" {
 			dir = filepath.Join(dir, ServerDirName) // where `serve -server` keeps its data by default
@@ -181,6 +188,16 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if !*serverMode {
+		cfg, paired, err := remote.Load(dir)
+		if err != nil {
+			return err
+		}
+		if paired {
+			return serveDevice(ctx, stop, dir, *addr, cfg, *quietIfRunning, logger)
+		}
+	}
+
 	s, err := store.Open(ctx, store.Options{Dir: dir, Logger: logger})
 	if errors.Is(err, store.ErrLocked) && *quietIfRunning {
 		return nil
@@ -243,6 +260,9 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 		return err
 	}
 	apiServer := api.New(s, logger, version, drain, web.Files)
+	if !*serverMode {
+		apiServer.WithStop(stop)
+	}
 	if *serverMode {
 		apiServer.WithServerMode(fingerprint)
 		ln = tls.NewListener(ln, tlsConfig)

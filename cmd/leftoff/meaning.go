@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/client"
@@ -94,6 +95,9 @@ func meaningCommand(dir string, args []string) error {
 }
 
 func notRunning(err error) error {
+	if strings.Contains(err.Error(), "runs on the server") {
+		return err // a paired computer: nothing is wrong here
+	}
 	return fmt.Errorf("leftoff isn't running or didn't answer (%v); it starts with your next AI session, or run: leftoff serve", err)
 }
 

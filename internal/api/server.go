@@ -15,6 +15,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/auth"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 	"github.com/arminmacx/leftoff-mem/internal/pairing"
+	"github.com/arminmacx/leftoff-mem/internal/remote"
 	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
@@ -29,7 +30,7 @@ const (
 	LoginBackoffDoublings = 4     // the wait doubles this many times at most (1 → 16 min, capped by LoginBackoffMax)
 	MaxThrottled          = 10000 // client addresses remembered by the login throttle
 	MaxConcurrentHashes   = 2     // password checks at once (19 MiB each)
-	MaxBatchBytes         = 16 << 20
+	MaxBatchBytes         = remote.MaxBatchBytes
 	MaxBatchNameBytes     = 200
 	SessionCookie         = "leftoff_session"
 )
@@ -76,7 +77,8 @@ var (
 		"POST /api/v1/batches": true, "GET /api/v1/health": true,
 		"GET /api/v1/resume": true, "GET /api/v1/search": true, "GET /api/v1/timeline": true,
 		"GET /api/v1/notes": true, "GET /api/v1/notes/{id}": true, "POST /api/v1/notes": true,
-		"GET /api/v1/meaning": true,
+		"GET /api/v1/meaning":  true,
+		"GET /api/v1/settings": true, // devices apply the server's private folders before sending
 	}
 )
 

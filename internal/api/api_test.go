@@ -96,7 +96,7 @@ func TestBadInput(t *testing.T) {
 		}
 	}
 	big := `{"title":"` + strings.Repeat("a", MaxBodyBytes) + `"}`
-	if w := do(t, h, "POST", "/api/v1/notes", big); w.Code != 400 {
+	if w := do(t, h, "POST", "/api/v1/notes", big); w.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized body: got %d", w.Code)
 	}
 }

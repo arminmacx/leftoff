@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -33,6 +34,14 @@ type Server struct {
 	drain   func(context.Context) error // ingests waiting events before reads; may be nil
 	ui      fs.FS                       // the dashboard; may be nil
 	remote  *serverState                // set in server mode (SPEC.md §3a)
+	stop    func()                      // stops the helper; may be nil
+}
+
+// WithStop lets a local caller stop the helper (POST /api/v1/shutdown),
+// used by `leftoff pair` and `unpair` to switch modes.
+func (srv *Server) WithStop(stop func()) *Server {
+	srv.stop = stop
+	return srv
 }
 
 // New returns a server for s. drain, if set, runs before reads so they see
@@ -79,6 +88,9 @@ func (srv *Server) Handler() http.Handler {
 	if srv.remote != nil {
 		srv.serverRoutes(mux)
 		return securityHeaders(srv.serverGuard(mux))
+	}
+	if srv.stop != nil {
+		mux.HandleFunc("POST /api/v1/shutdown", shutdownHandler(srv.stop))
 	}
 	// The dashboard asks which mode it's in; locally there's nothing more to say.
 	mux.HandleFunc("GET /api/v1/server", func(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +186,11 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the request is larger than %d bytes", tooBig.Limit))
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return false
 	}
