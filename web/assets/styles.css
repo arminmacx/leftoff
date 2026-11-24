@@ -206,7 +206,8 @@ main { padding: 24px 28px 72px; min-width: 0; }
 .hero-said::before { content: "“"; color: var(--brand); font-weight: 600; margin-right: 1px; }
 .hero-said::after { content: "”"; color: var(--brand); font-weight: 600; margin-left: 1px; }
 .hero .stats { margin-top: auto; padding-top: 18px; border-top: 1px solid var(--line); grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.hero-tasks { display: grid; gap: 8px; }
+.hero-tasks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.hero .panel-body > * { max-width: 100%; }
 .hero-tasks ul { display: grid; gap: 6px; }
 .hero-tasks li { display: flex; gap: 10px; align-items: baseline; color: var(--ink-2); }
 .hero-tasks li::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 3px; border: 1.5px solid var(--brand); transform: translateY(1px); }
@@ -229,7 +230,7 @@ main { padding: 24px 28px 72px; min-width: 0; }
 .card .ph-txt h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .ph-txt .sub { font-family: var(--mono); font-size: var(--fs-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .card .ph-txt .sub bdi { direction: ltr; unicode-bidi: isolate; }
-.card .said { padding: 6px 18px 16px; color: var(--ink-2); font-size: var(--fs-s); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card .said { margin: 6px 18px 16px; color: var(--ink-2); font-size: var(--fs-s); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .card .stats { padding: 14px 18px 16px; border-top: 1px solid var(--line); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 
 /* ---------- feeds (log, search results, activity) ---------- */

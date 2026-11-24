@@ -31,9 +31,10 @@ function h(tag, props, ...kids) {
   return el;
 }
 
-// rich turns `code` spans into <code>; everything stays text.
+// rich turns `code` spans into <code> and drops markdown bold markers
+// (agents write **like this**); everything stays text.
 function rich(str, tag = "span", cls = "") {
-  const parts = String(str).split("`");
+  const parts = String(str).replace(/\*\*(?=\S)(.+?)\*\*/g, "$1").split("`");
   const kids = parts.map((p, i) => (i % 2 === 1 && i < parts.length - 1 ? h("code", {}, p) : p.replace(/`/g, "")));
   return h(tag, { class: ("rich " + cls).trim() }, kids);
 }
