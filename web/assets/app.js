@@ -6,68 +6,67 @@ const main = $("#main");
 
 // Limits and timings (the server caps page size at 100).
 const SEARCH_LIMIT = 50;        // results shown for a search
-const PAGE_SIZE = 100;          // notes per page on a project page
-const LATEST_NOTES = 8;         // latest notes on the home page
-const RECENT_PROJECTS = 6;      // project cards on the home page
+const PAGE_SIZE = 100;          // log entries per page on a project
+const SNAPSHOTS_SHOWN = 6;      // snapshots listed in settings
 const SEARCH_DEBOUNCE_MS = 120; // wait after typing before searching
 const TOAST_MS = 2600;
 const TOAST_ERROR_MS = 6000;
+const ACTIVITY_SHOWN = 5;       // newest notes in the overview's activity panel
+const RECENT_MS = 86400000;     // a project active within this time gets a green dot
 
-// ---------- tiny DOM builder ----------
+// ---------- DOM builder ----------
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k === "style") el.style.cssText = v; // via CSSOM: allowed by the strict CSP, unlike style attributes
+    else if (k === "style") el.style.cssText = v; // CSSOM: allowed by the strict CSP
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "text") el.textContent = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid == null || kid === false) continue;
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
   return el;
 }
 
-// rich turns `code` spans into <code> elements; everything stays text.
+// rich turns `code` spans into <code>; everything stays text.
 function rich(str, tag = "span", cls = "") {
   const parts = String(str).split("`");
   const kids = parts.map((p, i) => (i % 2 === 1 && i < parts.length - 1 ? h("code", {}, p) : p.replace(/`/g, "")));
   return h(tag, { class: ("rich " + cls).trim() }, kids);
 }
 
-// ---------- icons (24×24, stroke) ----------
+// ---------- icons: one stroke family, drawn for leftoff ----------
 const ICONS = {
-  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
-  folder: '<path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
-  back: '<path d="M15 6l-6 6 6 6"/>',
+  back: '<path d="M14.5 6 8.5 12l6 6"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
-  check: '<path d="m5 12 5 5 9-10"/>',
-  trash: '<path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/>',
-  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
-  file: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
-  shield: '<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
-  plug: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
-  alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/>',
-  database: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
-  terminal: '<path d="m5 8 4 4-4 4"/><path d="M12 17h7"/>',
-  share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  file: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/>',
+  alert: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17v.01"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
+  moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  activity: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
+  book: '<path d="M7 4h10v16l-5-4-5 4z"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".6"/><circle cx="4.5" cy="12" r=".6"/><circle cx="4.5" cy="18" r=".6"/>',
+  shield: '<path d="M12 3.5 5 6v5.5c0 4.2 3 7.4 7 9 4-1.6 7-4.8 7-9V6z"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  plug: '<path d="M9 3.5v4M15 3.5v4M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0z"/><path d="M12 16v4.5"/>',
+  line: '<path d="M4 7h16M4 12h10M4 17h6"/>',
   // note types
-  progress: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
-  change: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
-  bugfix: '<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M12 8v12M7 13H3M21 13h-4M8 5l2 3M16 5l-2 3M4 18l3-1.5M20 18l-3-1.5M4 8l3 2M20 8l-3 2"/>',
-  decision: '<path d="M6 3v18"/><path d="M6 8c0 4 12 2 12 8v5"/><circle cx="18" cy="5" r="2"/>',
-  gotcha: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/>',
-  discovery: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
-  todo: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
-  note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/>',
+  change: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
+  bugfix: '<path d="M8.5 9.5h7v5a3.5 3.5 0 0 1-7 0z"/><path d="M12 9.5v8.5M8.5 12.5H5M19 12.5h-3.5M9 6.5l1.5 2.5M15 6.5 13.5 9M5.5 17.5l3-1.2M18.5 17.5l-3-1.2"/>',
+  decision: '<path d="M7 4v16"/><path d="M7 9c0 4 10 2 10 7v4"/><circle cx="17" cy="6" r="2"/>',
+  gotcha: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17v.01"/>',
+  discovery: '<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.4 10.9c.6.5.9 1.2.9 2.1h5c0-.9.3-1.6.9-2.1A6 6 0 0 0 12 3z"/>',
+  progress: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
+  todo: '<rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  note: '<path d="M5.5 4.5h13v10l-5 5h-8z"/><path d="M13.5 19.5v-5h5"/>',
 };
 function icon(name, label) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -82,15 +81,13 @@ function icon(name, label) {
 // ---------- note types ----------
 const TYPES = ["change", "bugfix", "decision", "gotcha", "discovery", "progress", "todo", "note"];
 const TYPE_LABEL = { progress: "Progress", change: "Change", bugfix: "Bug fix", decision: "Decision", gotcha: "Gotcha", discovery: "Discovery", todo: "To-do", note: "Note" };
-const typeColor = (t) => `--tc: var(--t-${TYPES.includes(t) ? t : "note"})`;
-const typeBadge = (t, pill) => h("span", { class: "type" + (pill ? " pill" : ""), style: typeColor(t) }, icon(t), TYPE_LABEL[t] || t);
-const typeDot = (t) => h("span", { class: "type-dot", style: typeColor(t), title: TYPE_LABEL[t] || t }, icon(t, TYPE_LABEL[t] || t));
-
+const TYPE_PLURAL = { progress: "Progress", change: "Changes", bugfix: "Bug fixes", decision: "Decisions", gotcha: "Gotchas", discovery: "Discoveries", todo: "To-dos", note: "Notes" };
+const tc = (t) => `--tc: var(--t-${TYPES.includes(t) ? t : "note"})`;
 const SOURCE_LABEL = {
-  "rule:turn": "The agent's own end-of-turn summary",
+  "rule:turn": "The agent's own summary at the end of a turn",
   "rule:fail-then-pass": "A command failed, then passed after an edit",
   "rule:new-dependency": "A dependency was added",
-  "rule:repeated-error": "The same error in several sessions",
+  "rule:repeated-error": "The same error in more than one session",
   explicit: "Saved on request",
   harvest: "Collected from the session",
   polish: "Tidied by the server's model",
@@ -99,8 +96,7 @@ const SOURCE_LABEL = {
 // ---------- formatting ----------
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 function ago(iso) {
-  const s = (new Date(iso) - Date.now()) / 1000;
-  const abs = Math.abs(s);
+  const s = (new Date(iso) - Date.now()) / 1000, abs = Math.abs(s);
   if (abs < 45) return "just now";
   if (abs < 3600) return rtf.format(Math.round(s / 60), "minute");
   if (abs < 86400) return rtf.format(Math.round(s / 3600), "hour");
@@ -108,28 +104,29 @@ function ago(iso) {
   return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 const fullTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-function dayLabel(iso) {
-  const d = new Date(iso), today = new Date();
-  const y = new Date(); y.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return "Today";
+const clock = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+function dayTitle(iso) {
+  const d = new Date(iso), now = new Date(), y = new Date(); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return "Today";
   if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
 }
 const baseName = (p) => p.replace(/\/+$/, "").split("/").pop() || p;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function bytes(n) {
   if (n < 1024) return n + " B";
-  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + " KB";
-  return (n / 1024 / 1024).toFixed(1) + " MB";
+  if (n < 1048576) return Math.round(n / 1024) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
 }
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function listText(items) {
+  if (items.length <= 1) return items.join("");
+  return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+}
 
 // ---------- API ----------
 async function api(path, opts = {}) {
   const init = { method: opts.method || "GET", signal: opts.signal, headers: {} };
-  if (opts.body !== undefined) {
-    init.headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(opts.body);
-  }
+  if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
   const res = await fetch("/api/v1" + path, init);
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
@@ -138,88 +135,138 @@ async function api(path, opts = {}) {
 }
 
 // ---------- feedback ----------
-function toast(msg, isError) {
-  const t = h("div", { class: "toast" + (isError ? " err" : "") }, icon(isError ? "alert" : "check"), msg);
+function toast(msg, bad) {
+  const t = h("div", { class: "toast" + (bad ? " bad" : "") }, icon(bad ? "alert" : "check"), msg);
   $("#toasts").append(t);
-  setTimeout(() => t.remove(), isError ? TOAST_ERROR_MS : TOAST_MS);
+  setTimeout(() => t.remove(), bad ? TOAST_ERROR_MS : TOAST_MS);
 }
 function confirmDialog(title, text, okLabel) {
-  const dlg = $("#confirm");
+  const dlg = $("#confirm"), ok = $("#confirm-ok"), cancel = $("#confirm-cancel");
   $("#confirm-title").textContent = title;
   $("#confirm-text").textContent = text;
-  $("#confirm-ok").textContent = okLabel;
+  ok.textContent = okLabel;
   return new Promise((resolve) => {
-    const done = (v) => { dlg.close(); cleanup(); resolve(v); };
-    const ok = () => done(true), cancel = () => done(false), esc = (e) => { e.preventDefault(); done(false); };
-    const cleanup = () => {
-      $("#confirm-ok").removeEventListener("click", ok);
-      $("#confirm-cancel").removeEventListener("click", cancel);
-      dlg.removeEventListener("cancel", esc);
-    };
-    $("#confirm-ok").addEventListener("click", ok);
-    $("#confirm-cancel").addEventListener("click", cancel);
-    dlg.addEventListener("cancel", esc);
+    const done = (v) => { dlg.close(); ok.onclick = cancel.onclick = dlg.oncancel = null; resolve(v); };
+    ok.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    dlg.oncancel = (e) => { e.preventDefault(); done(false); };
     dlg.showModal();
-    $("#confirm-cancel").focus();
+    cancel.focus();
   });
 }
 async function copyText(text, what) {
   try { await navigator.clipboard.writeText(text); toast(what + " copied"); }
-  catch (_) { toast("Couldn't copy. Select the text and copy it yourself.", true); }
+  catch (_) { toast("Couldn't copy. Select the text and copy it instead.", true); }
 }
-function errorView(err) {
-  return h("div", { class: "empty" },
-    h("div", { class: "em-icon" }, icon("alert")),
-    h("h2", {}, "Something went wrong"),
+const loading = () => h("div", { class: "loading", "aria-label": "Loading" }, Array.from({ length: 6 }, () => h("div")));
+function problem(err) {
+  return h("div", { class: "problem", role: "alert" },
+    h("h2", {}, "This page didn't load"),
     h("p", {}, err.message || String(err)),
     h("button", { class: "btn", type: "button", onclick: () => render() }, "Try again"));
 }
-const skeleton = (n = 4) => h("div", { class: "stack" }, Array.from({ length: n }, () => h("div", { class: "skel" })));
 
-// ---------- shared pieces ----------
 const noteHref = (id) => `#/n/${id}`;
 const projectHref = (key) => `#/p/${encodeURIComponent(key)}`;
 
-function noteItem(n, { showProject = true } = {}) {
-  const meta = [showProject ? baseName(n.project) : null, n.tool].filter(Boolean).join(" · ");
-  return h("a", { class: "item", href: noteHref(n.id), role: "option", "aria-selected": "false", "data-id": n.id },
-    typeDot(n.type),
-    h("span", { class: "body" }, rich(n.title, "span", "title"), h("span", { class: "meta" }, `${TYPE_LABEL[n.type] || n.type} · ${meta}`)),
-    h("time", { class: "when", datetime: n.created_at, title: fullTime(n.created_at) }, ago(n.created_at)));
+// ---------- frame: sidebar, top bar ----------
+let projectsCache = null;
+async function loadProjects(force) {
+  if (!projectsCache || force) projectsCache = (await api("/projects")).projects;
+  drawTicker();
+  return projectsCache;
+}
+function shortAgo(iso) {
+  const m = Math.max(0, (Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return "now";
+  if (m < 60) return Math.round(m) + "m";
+  if (m < 1440) return Math.round(m / 60) + "h";
+  if (m < 43200) return Math.round(m / 1440) + "d";
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+function drawRail(activeKey) {
+  const list = $("#project-list");
+  if (!projectsCache) return;
+  list.replaceChildren(...(projectsCache.length
+    ? projectsCache.map((p) => h("li", {}, h("a", { href: projectHref(p.key), "aria-current": p.key === activeKey ? "page" : null, title: p.key },
+        h("span", { class: "dot" + (Date.now() - new Date(p.last_at) < RECENT_MS ? " recent" : ""), "aria-hidden": "true" }),
+        h("span", { class: "pname" }, p.name), h("span", { class: "when" }, shortAgo(p.last_at)))))
+    : [h("li", { class: "side-empty" }, "None yet")]));
+}
+const sum = (list, k) => list.reduce((n, x) => n + (x[k] || 0), 0);
+function drawTicker() {
+  if (!projectsCache) return;
+  const stat = (label, value) => h("div", {}, h("dt", {}, label), h("dd", {}, value));
+  $("#ticker").replaceChildren(
+    stat("Projects", projectsCache.length),
+    stat("Sessions", sum(projectsCache, "sessions")),
+    stat("Notes", sum(projectsCache, "notes")));
+}
+async function drawLive() {
+  const live = $("#live");
+  try {
+    const hl = await api("/health");
+    live.className = "live"; live.textContent = "Running";
+    live.title = `leftoff ${hl.version} is recording`;
+    $("#ver").textContent = "v" + hl.version;
+  } catch (_) {
+    live.className = "live off"; live.textContent = "Not running";
+    live.title = "The dashboard can't reach leftoff. Start it with: leftoff serve";
+  }
+}
+function setTitle(text) {
+  $("#page-title").textContent = text;
+  document.title = text + " · leftoff";
 }
 
-function projectCard(p) {
-  return h("a", { class: "project-card", href: projectHref(p.key) },
-    h("span", { class: "name" }, icon("folder"), p.name, p.shared ? h("span", { class: "badge ok", title: "Memory is shared between tools" }, icon("share"), "shared") : null),
-    h("span", { class: "path", title: p.key }, p.key),
-    h("span", { class: "stats" },
-      h("span", {}, h("b", {}, p.notes), p.notes === 1 ? " note" : " notes"),
-      h("span", {}, h("b", {}, p.sessions), p.sessions === 1 ? " session" : " sessions"),
-      h("span", { title: fullTime(p.last_at) }, ago(p.last_at))),
-    p.tools.length ? h("span", { class: "row" }, p.tools.map((t) => h("span", { class: "badge" }, t))) : null);
+// ---------- building blocks ----------
+function panelHead(iconName, title, sub, ...end) {
+  return h("div", { class: "panel-head" },
+    iconName ? h("span", { class: "ph-icon" }, icon(iconName)) : null,
+    h("div", { class: "ph-txt" }, h("h2", {}, title), sub ? h("span", { class: "sub" }, sub) : null),
+    end.length ? h("div", { class: "end" }, end) : null);
+}
+const stat = (label, value, cls = "") => h("div", { class: "stat" }, h("span", { class: "label" }, label), h("span", { class: ("v " + cls).trim() }, value));
+const typePill = (t) => h("span", { class: "pill type", style: tc(t) }, TYPE_LABEL[t] || t);
+function empty(iconName, title, text, ...action) {
+  return h("div", { class: "empty" }, h("span", { class: "e-icon" }, icon(iconName)), h("h2", {}, title), text ? h("p", {}, text) : null, action);
 }
 
-function noProjectsYet() {
-  return h("div", { class: "card empty" },
-    h("div", { class: "em-icon" }, icon("plug")),
-    h("h2", {}, "No memory yet"),
-    h("p", {}, "Connect an AI tool and start working. Your first session becomes your first notes."),
-    h("span", { class: "cmd" }, "leftoff connect claude-code",
-      h("button", { class: "icon-btn", type: "button", "aria-label": "Copy command", onclick: () => copyText("leftoff connect claude-code", "Command") }, icon("copy"))));
+// one note in a feed
+function entry(n, { where = "", flat = false } = {}) {
+  return h("a", { class: "row", href: noteHref(n.id), role: "option", "aria-selected": "false", style: tc(n.type) },
+    h("span", { class: "glyph" }, icon(n.type, TYPE_LABEL[n.type] || n.type)),
+    h("span", { class: "what" },
+      rich(n.title, "span", "t"),
+      n.excerpt ? rich(n.excerpt, "span", "x") : null,
+      where ? h("span", { class: "meta" }, typePill(n.type), where) : null),
+    h("span", { class: "time", title: fullTime(n.created_at) }, flat ? shortAgo(n.created_at) : clock(n.created_at)));
 }
-
-// keyboard movement through a list of .item links
-function listKeys(input, listEl) {
+// appendByDay adds entries under day headings, continuing the last day.
+function appendByDay(log, notes, state) {
+  for (const n of notes) {
+    const d = dayTitle(n.created_at);
+    if (d !== state.day) {
+      state.day = d;
+      state.head = h("span", { class: "n" });
+      state.count = 0;
+      log.append(h("div", { class: "day" }, h("h3", {}, d), state.head));
+    }
+    state.count++;
+    state.head.textContent = plural(state.count, "entry", "entries");
+    log.append(entry(n));
+  }
+}
+function listKeys(input, box) {
   input.addEventListener("keydown", (e) => {
-    const items = [...listEl.querySelectorAll(".item")];
+    const items = [...box.querySelectorAll(".row")];
     if (!items.length) return;
     let i = items.findIndex((x) => x.getAttribute("aria-selected") === "true");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       i = e.key === "ArrowDown" ? Math.min(items.length - 1, i + 1) : Math.max(0, i - 1);
-      items.forEach((x, j) => x.setAttribute("aria-selected", j === i ? "true" : "false"));
+      items.forEach((x, j) => x.setAttribute("aria-selected", String(j === i)));
       items[i].scrollIntoView({ block: "nearest" });
-      input.setAttribute("aria-activedescendant", items[i].id || "");
     } else if (e.key === "Enter" && i >= 0) {
       e.preventDefault();
       location.hash = items[i].getAttribute("href");
@@ -227,391 +274,448 @@ function listKeys(input, listEl) {
   });
 }
 
-// ---------- views ----------
-async function searchView(params) {
-  let q = params.get("q") || "";
-  let type = params.get("type") || "";
-  let ctrl = null, timer = null;
+function firstRun() {
+  return h("section", { class: "panel" }, empty("book", "Nothing to pick up yet",
+    "Connect an AI tool and do some work. When the session ends, this page shows where it stopped, and the next session starts from there.",
+    h("div", { class: "command" }, h("code", {}, "leftoff connect claude-code"),
+      h("button", { class: "icon-btn", type: "button", "aria-label": "Copy the command", onclick: () => copyText("leftoff connect claude-code", "Command") }, icon("copy")))));
+}
 
-  const input = h("input", { type: "search", placeholder: "Search notes, files, errors…", value: q, "aria-label": "Search your memory", autocomplete: "off", spellcheck: "false", role: "combobox", "aria-controls": "results", "aria-expanded": "true" });
-  const clear = h("button", { class: "icon-btn clear", type: "button", "aria-label": "Clear search", hidden: !q }, icon("x"));
-  const chips = h("div", { class: "chips", role: "group", "aria-label": "Filter by type" });
-  const results = h("div", { id: "results" });
-  const home = h("div", { class: "stack" });
+// the share of each note kind in a project
+function mix(counts) {
+  const kinds = TYPES.filter((t) => counts[t]);
+  const total = kinds.reduce((n, t) => n + counts[t], 0);
+  if (!total) return null;
+  return h("div", { class: "mix" },
+    h("span", { class: "label" }, "What's in it"),
+    h("div", { class: "mix-bar", role: "img", "aria-label": kinds.map((t) => `${counts[t]} ${TYPE_PLURAL[t].toLowerCase()}`).join(", ") },
+      kinds.map((t) => h("span", { style: `${tc(t)}; flex: ${counts[t]}` }))),
+    h("div", { class: "mix-key", "aria-hidden": "true" }, kinds.map((t) => h("span", { style: tc(t) }, TYPE_PLURAL[t], h("b", {}, counts[t])))));
+}
+
+// ---------- views ----------
+async function homeView() {
+  const projects = await loadProjects(true);
+  drawRail();
+  setTitle("Overview");
+  if (!projects.length) { main.replaceChildren(h("div", { class: "page" }, firstRun())); return; }
+
+  const top = projects[0];
+  const [detail, { results: recent }] = await Promise.all([
+    api("/project?key=" + encodeURIComponent(top.key)).catch(() => null),
+    api("/search?limit=" + ACTIVITY_SHOWN)]);
+  // Everything in the hero comes from one tool's next-session text: the tool
+  // that worked last, so the question, answer, tasks and files belong together.
+  const lastTool = detail?.project.recent_sessions[0]?.tool;
+  const preview = detail?.previews?.find((v) => v.text && v.tool === lastTool) || detail?.previews?.find((v) => v.text);
+  const lines = preview?.text.split("\n") || [];
+  const field = (label) => lines.filter((l) => l.startsWith(label + ": ")).map((l) => l.slice(label.length + 2));
+  const asked = field("Asked").pop(); // up to three, oldest first
+  const stopped = field("Stopped at")[0] || top.stopped_at;
+  const tasks = field("Open tasks")[0]?.split("; ") || [];
+  const editedLine = field("Edited")[0]?.match(/^(.*?)(?: \(\+(\d+) more\))?$/);
+  const edited = editedLine ? editedLine[1].split(", ") : [];
+  const editedMore = editedLine?.[2];
+  const openTasks = preview ? tasks.length : top.open_tasks;
+
+  const hero = h("section", { class: "panel hero", "aria-labelledby": "hero-title" },
+    h("div", { class: "panel-body" },
+      h("div", { class: "hero-top" },
+        h("span", { class: "label", id: "hero-title" }, "Where you left off"),
+        h("span", { class: "when", title: fullTime(top.last_at) }, ago(top.last_at))),
+      h("a", { class: "hero-project", href: projectHref(top.key) }, top.name),
+      asked ? h("p", { class: "muted small" }, "You asked: ", rich(asked)) : null,
+      stopped ? rich(stopped, "p", "hero-said") : h("p", { class: "muted" }, "No finished turn recorded yet."),
+      tasks.length ? h("div", { class: "hero-tasks" }, h("span", { class: "label" }, "Still to do"),
+        h("ul", {}, tasks.map((t) => h("li", {}, rich(t))))) : null,
+      edited.length ? h("div", { class: "hero-tasks" }, h("span", { class: "label" }, "Files it changed"),
+        h("div", { class: "files" }, edited.map((f) => h("span", { class: "file", title: f }, icon("file"), f)),
+          editedMore ? h("span", { class: "muted small" }, `and ${editedMore} more`) : null)) : null,
+      h("a", { class: "btn hero-open", href: projectHref(top.key) }, "Open ", top.name),
+      h("div", { class: "stats" },
+        stat("Open tasks", openTasks, openTasks ? "brand" : ""),
+        stat("Notes", top.notes),
+        preview ? stat("Resume cost", `≈${preview.tokens} tokens`, "up") : stat("Tools", listText(top.tools)))));
+
+  const activity = h("section", { class: "panel", "aria-labelledby": "act-title" },
+    panelHead("activity", "Latest notes", "Across every project, newest first",
+      h("a", { class: "btn quiet", href: "#/search" }, "Search all")),
+    recent.length
+      ? h("div", { class: "feed" }, recent.map((n) => entry(n, { flat: true, where: `${baseName(n.project)} · ${n.tool}` })))
+      : empty("activity", "No notes yet", "They appear here as your agents work."));
+  activity.querySelector("h2").id = "act-title";
+
+  const cards = h("div", { class: "grid cards" }, projects.map((p) => h("a", { class: "panel card", href: projectHref(p.key) },
+    panelHead("folder", p.name, h("bdi", {}, p.key), p.shared ? h("span", { class: "pill ok" }, "Shared") : null),
+    p.stopped_at ? rich(p.stopped_at, "p", "said") : h("p", { class: "said muted" }, "No finished turn recorded yet."),
+    h("div", { class: "stats" },
+      stat("Last", shortAgo(p.last_at)),
+      stat("Notes", p.notes),
+      stat("Sessions", p.sessions),
+      stat("Tasks", p.open_tasks, p.open_tasks ? "brand" : "")))));
+
+  main.replaceChildren(h("div", { class: "page" },
+    h("div", { class: "grid two" }, hero, activity),
+    h("div", { class: "section-title" }, h("h2", {}, "Projects"), h("span", { class: "muted" }, plural(projects.length, "project", "projects"))),
+    cards));
+}
+
+async function searchView(params) {
+  let q = params.get("q") || "", type = params.get("type") || "", ctrl = null, timer = null;
+  if (!TYPES.includes(type)) type = ""; // an old or mistyped link searches everything
+  await loadProjects().catch(() => null);
+  drawRail();
+  setTitle("Search");
+  const input = h("input", { type: "search", value: q, placeholder: "Search notes, files, errors, decisions", "aria-label": "Search your memory", autocomplete: "off", spellcheck: "false", "aria-controls": "results" });
+  const clear = h("button", { class: "icon-btn", type: "button", "aria-label": "Clear the search", hidden: !q }, icon("x"));
+  const filters = h("div", { class: "chips", role: "group", "aria-label": "Only show" });
+  const count = h("span", { class: "sub" });
+  const out = h("div", { id: "results", role: "listbox", "aria-label": "Results" });
 
   const sync = () => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);
     if (type) p.set("type", type);
-    history.replaceState(null, "", "#/" + (p.toString() ? "?" + p : ""));
+    history.replaceState(null, "", "#/search" + (p.toString() ? "?" + p : ""));
   };
-  const drawChips = () => {
-    chips.replaceChildren(...TYPES.map((t) => h("button", {
-      class: "chip", type: "button", "aria-pressed": String(type === t), style: typeColor(t),
-      onclick: () => { type = type === t ? "" : t; sync(); drawChips(); run(); },
-    }, icon(t), TYPE_LABEL[t])));
-  };
+  const pick = (t) => { type = t; sync(); drawFilters(); run(); };
+  const drawFilters = () => filters.replaceChildren(
+    h("button", { class: "chip", type: "button", "aria-pressed": String(!type), onclick: () => pick("") }, "Everything"),
+    ...TYPES.map((t) => h("button", { class: "chip", type: "button", "aria-pressed": String(type === t), style: tc(t), onclick: () => pick(type === t ? "" : t) },
+      h("span", { class: "glyph" }, icon(t)), TYPE_PLURAL[t])));
 
   async function run() {
     clear.hidden = !q;
-    const active = q.trim() !== "" || type !== "";
-    chips.hidden = !active;
-    home.hidden = active;
-    results.hidden = !active;
-    if (!active) return;
     ctrl?.abort();
     ctrl = new AbortController();
     const p = new URLSearchParams({ limit: String(SEARCH_LIMIT) });
     if (q) p.set("q", q);
     if (type) p.set("type", type);
     try {
-      const { results: hits } = await api("/search?" + p, { signal: ctrl.signal });
-      if (!hits.length) {
-        results.replaceChildren(h("div", { class: "card empty" },
-          h("div", { class: "em-icon" }, icon("search")),
-          h("h2", {}, q ? `Nothing matches “${q}”` : `No ${TYPE_LABEL[type] || type} notes yet`),
-          h("p", {}, type && q ? "Try all types, or fewer words." : "Try fewer or different words — file names and error messages work too."),
-          type ? h("button", { class: "btn", type: "button", onclick: () => { type = ""; sync(); drawChips(); run(); } }, "Search all types") : null));
+      const { results } = await api("/search?" + p, { signal: ctrl.signal });
+      if (!results.length) {
+        count.textContent = "";
+        out.replaceChildren(empty("search", q ? `Nothing matches “${q}”` : `No ${(TYPE_PLURAL[type] || "notes").toLowerCase()} yet`,
+          q ? "Try fewer words. File names, error messages and package names work too." : "They appear here as your agents work.",
+          type ? h("button", { class: "btn", type: "button", onclick: () => pick("") }, "Search everything") : null));
         return;
       }
-      const list = h("div", { class: "list", role: "listbox", "aria-label": "Results" }, hits.map((n) => noteItem(n)));
-      results.replaceChildren(h("p", { class: "muted small", style: "margin-bottom: 8px" }, plural(hits.length, "note", "notes") + (hits.length === SEARCH_LIMIT ? ` (best ${SEARCH_LIMIT} — add words to narrow it down)` : "")), list);
-    } catch (e) {
-      if (e.name !== "AbortError") results.replaceChildren(errorView(e));
-    }
+      count.textContent = q || type ? plural(results.length, "match", "matches") + (results.length === SEARCH_LIMIT ? `; showing the best ${SEARCH_LIMIT}` : "") : "Newest first";
+      out.replaceChildren(h("div", { class: "feed" }, results.map((n) => entry(n, { flat: true, where: `${baseName(n.project)} · ${n.tool}` }))));
+    } catch (e) { if (e.name !== "AbortError") out.replaceChildren(h("div", { class: "panel-body" }, problem(e))); }
   }
-
-  input.addEventListener("input", () => {
-    q = input.value;
-    clearTimeout(timer);
-    timer = setTimeout(() => { sync(); run(); }, SEARCH_DEBOUNCE_MS);
-  });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { input.value = q = ""; sync(); run(); }
-  });
+  input.addEventListener("input", () => { q = input.value; clearTimeout(timer); timer = setTimeout(() => { sync(); run(); }, SEARCH_DEBOUNCE_MS); });
+  input.addEventListener("keydown", (e) => { if (e.key === "Escape") { input.value = q = ""; sync(); run(); } });
   clear.addEventListener("click", () => { input.value = q = ""; sync(); run(); input.focus(); });
-  listKeys(input, results);
-  drawChips();
-
-  main.replaceChildren(h("div", { class: "stack fade-in" },
-    h("section", { class: "hero" },
-      h("h1", {}, "Find anything your AI worked on"),
-      h("p", {}, "Every note leftoff kept, across your projects and tools."),
-      h("div", { class: "search" }, icon("search"), input, clear, h("span", { class: "kbd", "aria-hidden": "true" }, "/")),
-      chips),
-    results, home));
+  listKeys(input, out);
+  drawFilters();
+  const results = h("section", { class: "panel", "aria-label": "Results" }, panelHead("list", "Results", null, count), out);
+  main.replaceChildren(h("div", { class: "page" },
+    h("label", { class: "searchbox" }, icon("search"), input, clear),
+    filters, results));
   input.focus();
   run();
-
-  // Default content: recent projects and latest notes.
-  home.replaceChildren(skeleton(3));
-  try {
-    const [{ projects }, { results: latest }] = await Promise.all([api("/projects"), api("/search?limit=" + LATEST_NOTES)]);
-    if (!projects.length) { home.replaceChildren(noProjectsYet()); return; }
-    home.replaceChildren(
-      h("section", {},
-        h("div", { class: "section-title" }, h("h2", {}, "Recent projects"), h("a", { class: "muted small", href: "#/projects" }, "All projects")),
-        h("div", { class: "grid" }, projects.slice(0, RECENT_PROJECTS).map(projectCard))),
-      latest.length ? h("section", {},
-        h("div", { class: "section-title" }, h("h2", {}, "Latest notes")),
-        h("div", { class: "list" }, latest.map((n) => noteItem(n)))) : null);
-  } catch (e) {
-    home.replaceChildren(errorView(e));
-  }
 }
 
-async function projectsView() {
-  main.replaceChildren(skeleton());
-  const { projects } = await api("/projects");
-  main.replaceChildren(h("div", { class: "stack fade-in" },
-    h("div", { class: "page-head" }, h("h1", {}, "Projects"),
-      h("p", { class: "sub" }, projects.length ? `${plural(projects.length, "project", "projects")} with memory, most recent first.` : "")),
-    projects.length ? h("div", { class: "grid" }, projects.map(projectCard)) : noProjectsYet()));
+// readout turns the literal next-session text into labelled rows; the raw
+// text stays one click away.
+function readout(text) {
+  const dl = h("dl", { class: "readout" });
+  const rows = new Map();
+  const add = (label, node) => { if (!rows.has(label)) rows.set(label, []); rows.get(label).push(node); };
+  let inFiles = false;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) { inFiles = false; continue; }
+    if (line === "Key files in this project:") { inFiles = true; continue; }
+    if (inFiles && line.startsWith("- ")) {
+      const [path, desc] = line.slice(2).split(" — ");
+      add("Key files", h("li", {}, path, desc ? h("span", {}, " — " + desc) : null));
+      continue;
+    }
+    if (line.startsWith("leftoff memory")) continue; // header, shown above the readout
+    if (line.startsWith("Details: ")) continue;       // an instruction for the agent
+    const note = line.match(/^#(\d+) ([a-z]+): (.*)$/);
+    if (note) {
+      add("Notes", h("li", {}, h("a", { href: noteHref(note[1]) }, rich(note[3])), h("span", { class: "muted" }, ", " + (TYPE_LABEL[note[2]] || note[2]).toLowerCase())));
+      continue;
+    }
+    const m = line.match(/^(Asked|Stopped at|Open tasks|Still failing|Edited|Uncommitted|Also here): (.*)$/);
+    if (!m) { add("Other", h("li", {}, line)); continue; }
+    const label = { "Also here": "Other tools" }[m[1]] || m[1];
+    if (m[1] === "Open tasks") m[2].split("; ").forEach((t) => add(label, h("li", {}, t)));
+    else add(label, h("li", {}, rich(m[2])));
+  }
+  for (const [label, items] of rows) {
+    dl.append(h("dt", { class: "label" }, label), h("dd", {}, h("ul", { class: label === "Key files" ? "files" : "" }, items)));
+  }
+  return dl;
 }
 
 async function projectView(key) {
-  main.replaceChildren(skeleton());
-  const { project: p, previews } = await api("/project?key=" + encodeURIComponent(key));
-  let type = "";
+  const [{ project: p, previews }] = await Promise.all([api("/project?key=" + encodeURIComponent(key)), loadProjects().catch(() => null)]);
+  drawRail(p.key);
+  setTitle(p.name);
+  let type = "", tab = 0, raw = false;
 
-  // sharing
   const sw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(p.shared), "aria-labelledby": "share-label", "aria-describedby": "share-help" });
   sw.addEventListener("click", async () => {
     const next = sw.getAttribute("aria-checked") !== "true";
     sw.disabled = true;
     try {
       await api("/project", { method: "PATCH", body: { key: p.key, shared: next } });
-      toast(next ? "Memory is now shared between tools" : "Each tool keeps its own memory again");
+      toast(next ? "Memory is shared between tools" : "Each tool keeps its own memory");
       render();
     } catch (e) { toast(e.message, true); sw.disabled = false; }
   });
 
-  // what the AI sees next session
-  let tab = 0;
-  const pre = h("pre", { class: "preview", tabindex: "0", "aria-label": "Memory given at the next session start" });
-  const tokens = h("span", { class: "tokens" });
-  const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "Tool" });
-  const showTab = () => {
-    const v = previews[tab];
-    pre.textContent = v.text || "Nothing yet. After a session with some work, this is what the next session starts with.";
-    tokens.replaceChildren(v.text ? `≈ ${v.tokens} tokens` : "0 tokens");
-    tokens.title = `${v.chars} characters (tokens estimated as characters ÷ 4)`;
-    [...tabs.children].forEach((b, i) => b.setAttribute("aria-selected", String(i === tab)));
-  };
-  previews.forEach((v, i) => tabs.append(h("button", { type: "button", role: "tab", onclick: () => { tab = i; showTab(); } }, v.tool)));
-
-  // notes
-  const list = h("div");
-  const chips = h("div", { class: "chips", role: "group", "aria-label": "Filter notes by type" });
-  const drawChips = () => chips.replaceChildren(
-    h("button", { class: "chip", type: "button", "aria-pressed": String(type === ""), onclick: () => { type = ""; drawChips(); loadNotes(); } }, "All", h("span", { class: "n" }, p.notes)),
-    ...TYPES.filter((t) => p.type_counts[t]).map((t) => h("button", { class: "chip", type: "button", "aria-pressed": String(type === t), style: typeColor(t), onclick: () => { type = t; drawChips(); loadNotes(); } },
-      icon(t), TYPE_LABEL[t], h("span", { class: "n" }, p.type_counts[t]))));
-  // Notes by day, a page at a time.
-  async function loadNotes() {
-    const box = h("div", { class: "list" });
-    const more = h("button", { class: "btn", type: "button", style: "margin-top: 12px" }, "Show older notes");
-    let offset = 0, day = "";
-    async function page() {
-      more.disabled = true;
-      const q = new URLSearchParams({ project: p.key, limit: String(PAGE_SIZE), offset: String(offset) });
-      if (type) q.set("type", type);
-      try {
-        const { results } = await api("/search?" + q);
-        if (!results.length && offset === 0) { list.replaceChildren(h("p", { class: "muted" }, "No notes here yet.")); return; }
-        for (const n of results) {
-          const d = dayLabel(n.created_at);
-          if (d !== day) { day = d; box.append(h("div", { class: "day" }, d)); }
-          box.append(noteItem(n, { showProject: false }));
-        }
-        offset += results.length;
-        more.hidden = results.length < PAGE_SIZE;
-        more.disabled = false;
-      } catch (e) {
-        list.replaceChildren(errorView(e));
-      }
-    }
-    more.addEventListener("click", page);
-    list.replaceChildren(box, more);
-    await page();
-  }
-
-  main.replaceChildren(h("div", { class: "stack fade-in" },
-    h("a", { class: "back", href: "#/projects" }, icon("back"), "Projects"),
-    h("div", { class: "page-head" },
-      h("h1", {}, p.name),
-      h("p", { class: "sub mono small", title: p.key }, p.key),
+  const head = h("section", { class: "panel project-head", "aria-label": "Project" },
+    h("div", { class: "panel-body" },
+      h("div", { class: "top" },
+        h("div", {}, h("span", { class: "path" }, p.key),
+          h("div", { class: "tools" }, p.tools.map((t) => h("span", { class: "pill" }, t)))),
+        h("div", { class: "share" },
+          h("div", { class: "txt" }, h("strong", { id: "share-label" }, "Share between tools"),
+            h("span", { id: "share-help" }, p.shared ? "Every tool reads this project's memory" : "Each tool reads only its own")),
+          sw)),
       h("div", { class: "stats" },
-        h("span", {}, h("b", {}, p.notes), " notes"),
-        h("span", {}, h("b", {}, p.sessions), " sessions"),
-        h("span", {}, "last active ", ago(p.last_at)),
-        p.tools.map((t) => h("span", { class: "badge" }, t)))),
-    h("section", { class: "card" },
-      h("div", { class: "switch-row" },
-        h("div", { class: "txt" }, h("strong", { id: "share-label" }, "Share memory between tools"),
-          h("span", { id: "share-help" }, p.shared ? "Every tool sees this project's notes, tasks and key files." : "Off: each tool sees only its own work here. Other tools are only mentioned by name.")),
-        sw)),
-    previews.length ? h("section", { class: "card" },
-      h("div", { class: "card-head" },
-        h("div", {}, h("h2", {}, "What your AI gets next session"), h("p", {}, "Added to the start of the next session, nothing more.")),
-        h("span", { class: "spacer" }), tokens,
-        h("button", { class: "btn sm", type: "button", onclick: () => copyText(previews[tab].text, "Memory") }, icon("copy"), "Copy")),
-      previews.length > 1 ? h("div", { style: "margin-bottom: 12px" }, tabs) : null,
-      pre) : null,
-    h("section", {},
-      h("div", { class: "section-title" }, h("h2", {}, "Notes")),
-      h("div", { style: "margin-bottom: 12px" }, chips),
-      list),
-    p.recent_sessions.length ? h("section", { class: "card" },
-      h("div", { class: "card-head" }, h("h2", {}, "Recent sessions")),
-      h("div", { class: "scroll-x" }, h("table", { class: "table" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Tool"), h("th", {}, "Started"), h("th", {}, "Last activity"), h("th", {}, "Prompts"))),
-        h("tbody", {}, p.recent_sessions.map((s) => h("tr", {},
-          h("td", { class: "mono" }, s.tool),
-          h("td", { title: fullTime(s.started_at) }, ago(s.started_at)),
-          h("td", { title: fullTime(s.last_at) }, ago(s.last_at), s.ended ? "" : h("span", { class: "muted" }, " · open")),
-          h("td", {}, s.prompts))))))) : null));
-  if (previews.length) showTab();
-  drawChips();
-  loadNotes();
+        stat("Last active", ago(p.last_at)),
+        stat("Notes", p.notes),
+        stat("Sessions", p.sessions),
+        stat("Open tasks", p.open_tasks, p.open_tasks ? "brand" : "")),
+      mix(p.type_counts)));
+
+  // what the next session is told
+  const sheetBody = h("div", { class: "panel-body" });
+  const tokens = h("span", { class: "tokens" });
+  const since = h("span", { class: "sub" });
+  const rawBtn = h("button", { class: "btn quiet", type: "button" });
+  const tabs = h("div", { class: "seg", role: "tablist", "aria-label": "Which tool" });
+  const drawSheet = () => {
+    const v = previews[tab];
+    [...tabs.children].forEach((b, i) => b.setAttribute("aria-selected", String(i === tab)));
+    tokens.replaceChildren(...(v.text ? [h("b", {}, "≈" + v.tokens), h("span", {}, "tokens")] : [h("span", {}, "Nothing yet")]));
+    tokens.title = `${v.chars} characters; tokens are estimated as characters ÷ 4`;
+    const header = (v.text.split("\n").find((l) => l.startsWith("leftoff memory")) || "").match(/last session (.+?)(?: in (.+))?$/);
+    since.textContent = header ? `From the session ${header[1]}${header[2] ? " in " + header[2] : ""}` : "Read when a new session starts";
+    rawBtn.textContent = raw ? "Show as a summary" : "Show the exact text";
+    sheetBody.replaceChildren(!v.text
+      ? h("p", { class: "muted" }, "After a session with some work in it, this is what the next session starts with.")
+      : raw ? h("pre", { class: "raw", tabindex: "0" }, v.text) : readout(v.text));
+  };
+  previews.forEach((v, i) => tabs.append(h("button", { type: "button", role: "tab", onclick: () => { tab = i; drawSheet(); } }, v.tool)));
+  rawBtn.addEventListener("click", () => { raw = !raw; drawSheet(); });
+  const sheetHead = panelHead("book", "What the next session is told", null, previews.length > 1 ? tabs : null, tokens);
+  sheetHead.querySelector(".ph-txt").append(since);
+  sheetHead.querySelector("h2").id = "next-title";
+
+  // sessions
+  const sessions = h("section", { class: "panel", "aria-labelledby": "sessions-title" },
+    panelHead("clock", "Sessions", plural(p.sessions, "session", "sessions") + " in total"),
+    p.recent_sessions.length
+      ? h("ul", { class: "sessions" }, p.recent_sessions.map((s) => h("li", { class: "srow" },
+          h("span", { class: "tool" }, s.tool, s.ended ? null : h("span", { class: "pill ok" }, "Open")),
+          h("span", { class: "prompts" }, plural(s.prompts, "prompt", "prompts")),
+          h("span", { class: "span", title: `${fullTime(s.started_at)} – ${fullTime(s.last_at)}` }, `started ${ago(s.started_at)}, last ${ago(s.last_at)}`))))
+      : empty("clock", "No sessions yet", null));
+  sessions.querySelector("h2").id = "sessions-title";
+
+  // the log
+  const log = h("div", { class: "feed" });
+  const more = h("button", { class: "btn", type: "button" }, "Show older entries");
+  const moreBox = h("div", { class: "feed-foot" }, more);
+  const filters = h("div", { class: "chips", role: "group", "aria-label": "Only show" });
+  const drawFilters = () => filters.replaceChildren(
+    h("button", { class: "chip", type: "button", "aria-pressed": String(!type), onclick: () => { type = ""; drawFilters(); loadLog(); } }, "Everything", h("span", { class: "count" }, p.notes)),
+    ...TYPES.filter((t) => p.type_counts[t]).map((t) => h("button", { class: "chip", type: "button", "aria-pressed": String(type === t), style: tc(t), onclick: () => { type = t; drawFilters(); loadLog(); } },
+      h("span", { class: "glyph" }, icon(t)), TYPE_PLURAL[t], h("span", { class: "count" }, p.type_counts[t]))));
+  let offset = 0, state = {}, gen = 0;
+  async function page() {
+    const mine = gen; // a newer loadLog() makes this request's results stale
+    more.disabled = true;
+    const q = new URLSearchParams({ project: p.key, limit: String(PAGE_SIZE), offset: String(offset) });
+    if (type) q.set("type", type);
+    try {
+      const { results } = await api("/search?" + q);
+      if (mine !== gen) return;
+      if (!results.length && offset === 0) { log.replaceChildren(empty("list", "No entries yet", "Notes from this project's sessions show up here.")); moreBox.hidden = true; return; }
+      appendByDay(log, results, state);
+      offset += results.length;
+      moreBox.hidden = results.length < PAGE_SIZE;
+      more.disabled = false;
+    } catch (e) { if (mine === gen) log.replaceChildren(h("div", { class: "panel-body" }, problem(e))); }
+  }
+  function loadLog() { gen++; offset = 0; state = {}; log.replaceChildren(); page(); }
+  more.addEventListener("click", page);
+  const logHead = panelHead("list", "Log", "Everything leftoff noted here, by day");
+  logHead.querySelector("h2").id = "log-title";
+
+  main.replaceChildren(h("div", { class: "page" },
+    head,
+    h("div", { class: previews.length ? "grid split" : "grid" },
+      previews.length ? h("section", { class: "panel", "aria-labelledby": "next-title" }, sheetHead, sheetBody,
+        h("div", { class: "sheet-foot" }, rawBtn,
+          h("button", { class: "btn quiet", type: "button", onclick: () => copyText(previews[tab].text, "Text") }, icon("copy"), "Copy the text"))) : null,
+      sessions),
+    h("section", { class: "panel", "aria-labelledby": "log-title" }, logHead,
+      h("div", { class: "panel-body chips-row" }, filters), log, moreBox)));
+  if (previews.length) drawSheet();
+  drawFilters();
+  loadLog();
 }
 
 async function noteView(id) {
-  main.replaceChildren(skeleton(2));
   const n = await api("/notes/" + id);
-  const view = h("div", { class: "stack fade-in" });
+  await loadProjects().catch(() => null);
+  drawRail(n.project);
+  setTitle("Note #" + n.id);
+  const view = h("div", { class: "page" });
 
-  const read = () => {
-    view.replaceChildren(
-      h("a", { class: "back", href: projectHref(n.project) }, icon("back"), baseName(n.project)),
-      h("article", { class: "card stack" },
-        h("div", { class: "row" }, typeBadge(n.type, true), h("span", { class: "spacer" }),
-          h("button", { class: "btn sm", type: "button", onclick: edit }, icon("edit"), "Edit"),
-          h("button", { class: "btn sm danger", type: "button", onclick: remove }, icon("trash"), "Delete")),
-        rich(n.title, "h1", "note-title"),
-        n.files.length ? h("div", { class: "files", "aria-label": "Files" }, n.files.map((f) => h("span", { class: "file", title: f }, icon("file"), f))) : null,
-        n.body ? rich(n.body, "div", "note-body") : h("p", { class: "muted" }, "No details."),
-        h("dl", { class: "meta-grid" },
-          h("dt", {}, "Project"), h("dd", {}, h("a", { href: projectHref(n.project), class: "mono small" }, n.project)),
-          h("dt", {}, "Tool"), h("dd", { class: "mono small" }, n.tool),
-          h("dt", {}, "Saved"), h("dd", { title: fullTime(n.created_at) }, fullTime(n.created_at)),
-          n.updated_at !== n.created_at ? [h("dt", {}, "Edited"), h("dd", {}, fullTime(n.updated_at))] : null,
-          h("dt", {}, "Came from"), h("dd", {}, SOURCE_LABEL[n.source] || n.source),
-          h("dt", {}, "ID"), h("dd", { class: "mono small" }, "#" + n.id))));
-  };
+  const read = () => view.replaceChildren(
+    h("a", { class: "back", href: projectHref(n.project) }, icon("back"), baseName(n.project)),
+    h("article", { class: "panel note" }, h("div", { class: "panel-body" },
+      h("div", { class: "note-top" },
+        typePill(n.type),
+        h("div", { class: "hstack" },
+          h("button", { class: "btn quiet", type: "button", onclick: edit }, "Edit"),
+          h("button", { class: "btn quiet danger", type: "button", onclick: remove }, "Delete"))),
+      rich(n.title, "h2", "note-title"),
+      n.body ? rich(n.body, "div", "note-body") : null,
+      n.files.length ? h("div", { class: "files", "aria-label": "Files" }, n.files.map((f) => h("span", { class: "file", title: f }, icon("file"), f))) : null,
+      h("dl", { class: "stats" },
+        h("div", { class: "stat" }, h("dt", { class: "label" }, "Project"), h("dd", { class: "v" }, h("a", { href: projectHref(n.project) }, baseName(n.project)))),
+        h("div", { class: "stat" }, h("dt", { class: "label" }, "Written by"), h("dd", { class: "v" }, n.tool)),
+        h("div", { class: "stat" }, h("dt", { class: "label" }, "Saved"), h("dd", { class: "v" }, fullTime(n.created_at))),
+        n.updated_at !== n.created_at ? h("div", { class: "stat" }, h("dt", { class: "label" }, "Edited"), h("dd", { class: "v" }, fullTime(n.updated_at))) : null,
+        h("div", { class: "stat" }, h("dt", { class: "label" }, "Came from"), h("dd", { class: "v" }, SOURCE_LABEL[n.source] || n.source)),
+        h("div", { class: "stat" }, h("dt", { class: "label" }, "Reference"), h("dd", { class: "v" }, h("code", {}, "#" + n.id)))))));
 
   function edit() {
-    const title = h("input", { class: "input", value: n.title, maxlength: "80", required: true, "aria-describedby": "title-hint" });
+    const title = h("input", { class: "input", value: n.title, maxlength: "80", "aria-describedby": "title-hint" });
     const count = h("span", { class: "hint", id: "title-hint" });
     const err = h("span", { class: "err", role: "alert" });
-    const upd = () => { count.textContent = `${[...title.value].length} / 80`; };
+    const upd = () => { count.textContent = `${[...title.value].length} of 80 characters`; };
     title.addEventListener("input", upd); upd();
     const type = h("select", { class: "input" }, TYPES.map((t) => h("option", { value: t, selected: t === n.type }, TYPE_LABEL[t])));
-    const body = h("textarea", { class: "input", rows: "8" });
-    body.value = n.body;
-    const files = h("textarea", { class: "input mono", rows: "3", "aria-describedby": "files-hint" });
-    files.value = n.files.join("\n");
-    const save = h("button", { class: "btn primary", type: "submit" }, icon("check"), "Save");
-    const form = h("form", { class: "card stack", novalidate: true },
-      h("h2", {}, "Edit note"),
+    const body = h("textarea", { class: "input", rows: "9" }); body.value = n.body;
+    const files = h("textarea", { class: "input mono", rows: "3", "aria-describedby": "files-hint" }); files.value = n.files.join("\n");
+    const save = h("button", { class: "btn primary", type: "submit" }, "Save note");
+    const form = h("form", { class: "form", novalidate: true },
       h("label", { class: "field" }, "Title", title, count, err),
-      h("label", { class: "field" }, "Type", type),
+      h("label", { class: "field" }, "Kind", type),
       h("label", { class: "field" }, "Details", body),
-      h("label", { class: "field" }, "Files", files, h("span", { class: "hint", id: "files-hint" }, "One path per line.")),
-      h("div", { class: "row" }, save, h("button", { class: "btn ghost", type: "button", onclick: read }, "Cancel")));
+      h("label", { class: "field" }, "Files", files, h("span", { class: "hint", id: "files-hint" }, "One path per line")),
+      h("div", { class: "form-actions" }, save, h("button", { class: "btn quiet", type: "button", onclick: read }, "Cancel")));
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!title.value.trim()) { err.textContent = "A title is required."; title.focus(); return; }
-      err.textContent = "";
-      save.disabled = true;
+      if (!title.value.trim()) { err.textContent = "Give the note a title."; title.focus(); return; }
+      err.textContent = ""; save.disabled = true;
       try {
-        const updated = await api("/notes/" + n.id, { method: "PATCH", body: {
+        Object.assign(n, await api("/notes/" + n.id, { method: "PATCH", body: {
           title: title.value.trim(), type: type.value, body: body.value,
-          files: files.value.split("\n").map((s) => s.trim()).filter(Boolean),
-        } });
-        Object.assign(n, updated);
-        toast("Note saved");
-        read();
+          files: files.value.split("\n").map((s) => s.trim()).filter(Boolean) } }));
+        toast("Note saved"); read();
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
     });
-    view.replaceChildren(h("a", { class: "back", href: noteHref(n.id), onclick: (e) => { e.preventDefault(); read(); } }, icon("back"), "Back to note"), form);
+    view.replaceChildren(
+      h("a", { class: "back", href: noteHref(n.id), onclick: (e) => { e.preventDefault(); read(); } }, icon("back"), "Back to the note"),
+      h("section", { class: "panel" }, panelHead("change", "Edit note", "Changes apply to every tool that reads this note"), h("div", { class: "panel-body" }, form)));
     title.focus();
   }
-
   async function remove() {
-    if (!(await confirmDialog("Delete this note?", `“${n.title}” will be removed from your memory. This can't be undone, though snapshots keep older copies of the database.`, "Delete note"))) return;
-    try {
-      await api("/notes/" + n.id, { method: "DELETE" });
-      toast("Note deleted");
-      location.hash = projectHref(n.project);
-    } catch (e) { toast(e.message, true); }
+    if (!(await confirmDialog("Delete this note?", `“${n.title}” leaves your memory for good. Older snapshots of the database still hold it.`, "Delete note"))) return;
+    try { await api("/notes/" + n.id, { method: "DELETE" }); toast("Note deleted"); location.hash = projectHref(n.project); }
+    catch (e) { toast(e.message, true); }
   }
-
   read();
   main.replaceChildren(view);
 }
 
 async function settingsView() {
-  main.replaceChildren(skeleton());
-  let [prefs, snaps, { tools }, health] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health")]);
-  const settingsWarning = prefs.warning;
-  delete prefs.warning;
-
+  let [prefs, snaps, { tools }, health] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health"), loadProjects().catch(() => null)]);
+  drawRail();
+  setTitle("Settings");
+  const warning = prefs.warning; delete prefs.warning;
   async function savePrefs(next, msg) {
-    try { prefs = await api("/settings", { method: "PUT", body: next }); toast(msg); return true; }
+    try { prefs = await api("/settings", { method: "PUT", body: next }); delete prefs.warning; toast(msg); return true; }
     catch (e) { toast(e.message, true); return false; }
   }
+  const setting = (iconName, title, about, ...control) => h("section", { class: "panel setting" },
+    panelHead(iconName, title, about), h("div", { class: "panel-body" }, control));
 
-  // saved line
-  const lineSw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!prefs.hide_saved_line), "aria-labelledby": "line-label", "aria-describedby": "line-help" });
+  const lineSw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!prefs.hide_saved_line), "aria-labelledby": "line-label" });
   lineSw.addEventListener("click", async () => {
     const show = lineSw.getAttribute("aria-checked") !== "true";
-    if (await savePrefs({ ...prefs, hide_saved_line: !show }, show ? "The saved line will show again" : "The saved line is hidden")) lineSw.setAttribute("aria-checked", String(show));
+    if (await savePrefs({ ...prefs, hide_saved_line: !show }, show ? "The saved line is back" : "The saved line is hidden")) lineSw.setAttribute("aria-checked", String(show));
   });
 
-  // private folders
-  const folders = h("div", { class: "list" });
-  const drawFolders = () => {
-    folders.hidden = !prefs.ignored_projects.length;
-    folders.replaceChildren(...prefs.ignored_projects.map((f) => h("div", { class: "item", style: "cursor: default" },
-      h("span", { class: "type-dot", style: "--tc: var(--muted)" }, icon("lock")),
-      h("span", { class: "body" }, h("span", { class: "title mono small" }, f)),
-      h("button", { class: "btn sm ghost", type: "button", "aria-label": `Stop ignoring ${f}`, onclick: async () => {
-        if (await savePrefs({ ...prefs, ignored_projects: prefs.ignored_projects.filter((x) => x !== f) }, "Folder will be recorded again")) drawFolders();
-      } }, icon("x"), "Remove"))));
-  };
-  const folderIn = h("input", { class: "input mono", placeholder: "/home/you/client-project", "aria-label": "Folder path", "aria-describedby": "folder-err" });
-  const folderErr = h("span", { class: "err", id: "folder-err", role: "alert" });
-  const folderForm = h("form", { class: "stack", style: "gap: 8px" },
-    h("div", { class: "row", style: "flex-wrap: nowrap" }, folderIn, h("button", { class: "btn", type: "submit" }, icon("plus"), "Add")), folderErr);
+  const folders = h("div", { class: "grid", style: "gap: 8px" });
+  const drawFolders = () => folders.replaceChildren(...(prefs.ignored_projects.length
+    ? prefs.ignored_projects.map((f) => h("div", { class: "folder" },
+        h("code", { title: f }, f),
+        h("button", { class: "btn quiet", type: "button", "aria-label": `Stop keeping ${f} private`, onclick: async () => {
+          if (await savePrefs({ ...prefs, ignored_projects: prefs.ignored_projects.filter((x) => x !== f) }, "Sessions there will be recorded again")) drawFolders();
+        } }, "Remove")))
+    : [h("p", { class: "status" }, "No private folders. Every project is recorded.")]));
+  const folderIn = h("input", { class: "input mono", placeholder: "/home/you/client-project", "aria-label": "Folder to keep private", "aria-describedby": "folder-err" });
+  const folderErr = h("span", { class: "field" }, h("span", { class: "err", id: "folder-err", role: "alert" }));
+  const folderForm = h("form", { class: "folder-form" }, folderIn, h("button", { class: "btn", type: "submit" }, "Keep private"));
   folderForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const v = folderIn.value.trim();
-    if (!v) { folderErr.textContent = "Enter the full path of a folder."; return; }
-    if (!v.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(v)) { folderErr.textContent = `“${v}” is not a full path. It should start with / (or a drive letter on Windows).`; return; }
-    folderErr.textContent = "";
+    const v = folderIn.value.trim(), err = folderErr.firstChild;
+    if (!v) { err.textContent = "Enter the full path of a folder."; return; }
+    if (!v.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(v)) { err.textContent = `“${v}” isn't a full path. Start it with / (or a drive letter on Windows).`; return; }
+    err.textContent = "";
     try {
-      prefs = await api("/settings", { method: "PUT", body: { ...prefs, ignored_projects: [...prefs.ignored_projects, v] } });
-      folderIn.value = ""; toast("Folder added. Sessions there won't be recorded."); drawFolders();
-    } catch (ex) { folderErr.textContent = ex.message; }
+      prefs = await api("/settings", { method: "PUT", body: { ...prefs, ignored_projects: [...prefs.ignored_projects, v] } }); delete prefs.warning;
+      folderIn.value = ""; toast("Folder kept private"); drawFolders();
+    } catch (ex) { err.textContent = ex.message; }
   });
 
-  // data safety
-  const snapBody = h("div");
-  const checkOut = h("p", { class: "small", role: "status" });
+  const snapState = h("p", { class: "status" });
+  const snapList = h("ul", { class: "snaps" });
   const drawSnaps = () => {
     const list = snaps.snapshots;
-    snapBody.replaceChildren(
-      h("p", { class: "small" }, list.length ? [`Last snapshot ${ago(list[0].time)} · `, plural(list.length, "snapshot", "snapshots"), " kept"] : "No snapshots yet."),
-      list.length ? h("div", { class: "scroll-x", style: "margin-top: 12px" }, h("table", { class: "table" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Taken"), h("th", {}, "Size"))),
-        h("tbody", {}, list.map((s) => h("tr", {}, h("td", { title: s.path }, fullTime(s.time)), h("td", {}, bytes(s.size))))))) : null);
+    snapState.textContent = list.length ? `Last snapshot ${ago(list[0].time)}. ${plural(list.length, "snapshot is", "snapshots are")} kept.` : "No snapshots yet.";
+    snapList.replaceChildren(...list.slice(0, SNAPSHOTS_SHOWN).map((s) => h("li", { title: s.path }, h("span", {}, fullTime(s.time)), h("span", {}, bytes(s.size)))));
   };
-  const snapBtn = h("button", { class: "btn", type: "button" }, icon("database"), "Take a snapshot now");
+  const snapBtn = h("button", { class: "btn", type: "button" }, "Take a snapshot");
   snapBtn.addEventListener("click", async () => {
     snapBtn.disabled = true;
-    try { await api("/snapshots", { method: "POST", body: {} }); snaps = await api("/snapshots"); drawSnaps(); toast("Snapshot saved and verified"); }
+    try { await api("/snapshots", { method: "POST", body: {} }); snaps = await api("/snapshots"); drawSnaps(); toast("Snapshot taken and checked"); }
     catch (e) { toast(e.message, true); }
     snapBtn.disabled = false;
   });
-  const checkBtn = h("button", { class: "btn", type: "button" }, icon("shield"), "Check the database");
+  const checkOut = h("p", { class: "status", role: "status" });
+  const checkBtn = h("button", { class: "btn", type: "button" }, "Check the database");
   checkBtn.addEventListener("click", async () => {
-    checkBtn.disabled = true; checkOut.className = "small muted"; checkOut.textContent = "Checking…";
+    checkBtn.disabled = true; checkOut.className = "status"; checkOut.textContent = "Checking…";
     try {
       const r = await api("/check", { method: "POST", body: {} });
-      checkOut.className = "small " + (r.ok ? "ok-text" : "err-text");
+      checkOut.className = "status " + (r.ok ? "good" : "bad");
       checkOut.textContent = r.ok ? "The database passed the full consistency check." : "Problem found: " + r.details;
-    } catch (e) { checkOut.className = "small err-text"; checkOut.textContent = e.message; }
+    } catch (e) { checkOut.className = "status bad"; checkOut.textContent = e.message; }
     checkBtn.disabled = false;
   });
   const rec = snaps.recovery;
 
-  main.replaceChildren(h("div", { class: "stack fade-in" },
-    h("div", { class: "page-head" }, h("h1", {}, "Settings"), h("p", { class: "sub" }, "Changes are saved as soon as you make them.")),
-    settingsWarning ? h("div", { class: "notice" }, icon("alert"), h("div", {}, settingsWarning)) : null,
-    h("section", { class: "card" },
-      h("div", { class: "switch-row" },
-        h("div", { class: "txt" }, h("strong", { id: "line-label" }, "Show a short line after each task"),
-          h("span", { id: "line-help" }, "Claude Code shows “leftoff · saved: …” when a task produced a note.")),
-        lineSw)),
-    h("section", { class: "card" },
-      h("div", { class: "card-head" }, h("div", {}, h("h2", {}, "Private folders"), h("p", {}, "Nothing from sessions in these folders, or inside them, is ever recorded."))),
-      h("div", { class: "stack", style: "gap: 12px" }, folders, folderForm)),
-    h("section", { class: "card" },
-      h("div", { class: "card-head" }, h("div", {}, h("h2", {}, "Data safety"),
-        h("p", {}, "Every saved note is on disk before leftoff confirms it. Verified snapshots are taken automatically; a damaged database repairs itself from the newest good one."))),
-      rec.happened ? h("div", { class: "notice", style: "margin-bottom: 16px" }, icon("alert"),
-        h("div", {}, h("strong", {}, "The database was repaired " + ago(rec.at) + ". "),
-          rec.restored_from ? "It was restored from a snapshot; captured events since then were replayed. " : "No usable snapshot existed, so it started empty. ",
-          "The damaged files are kept in ", h("span", { class: "mono small" }, rec.quarantined_to), ".")) : null,
-      h("div", { class: "row", style: "margin-bottom: 12px" }, snapBtn, checkBtn), checkOut, snapBody),
-    h("section", { class: "card" },
-      h("div", { class: "card-head" }, h("div", {}, h("h2", {}, "Connected tools"), h("p", {}, "Tools that record sessions and get their memory back at the start of the next one."))),
-      h("div", { class: "list" }, tools.map((t) => h("div", { class: "item", style: "cursor: default" },
-        h("span", { class: "type-dot", style: "--tc: var(--text-2)" }, icon("terminal")),
-        h("span", { class: "body" }, h("span", { class: "title" }, t.name), h("span", { class: "meta mono", title: t.where }, t.connected ? t.where : t.connect)),
-        t.connected ? h("span", { class: "badge ok" }, icon("check"), "connected") : h("button", { class: "btn sm", type: "button", onclick: () => copyText(t.connect, "Command") }, icon("copy"), "Copy command"))))),
-    h("p", { class: "muted small" }, `leftoff ${health.version} · started ${ago(new Date(Date.now() - health.uptime_seconds * 1000).toISOString())}`)));
+  main.replaceChildren(h("div", { class: "page" },
+    warning ? h("div", { class: "notice" }, icon("alert"), h("p", {}, warning)) : null,
+    h("div", { class: "grid two-even" },
+      setting("plug", "Connected tools", "Tools that record here and read their memory back",
+        tools.map((t) => h("div", { class: "tool-row" },
+          h("div", {}, h("span", { class: "name" }, t.name), h("span", { class: "where" }, t.connected ? t.where : "Not connected. Run " + t.connect)),
+          t.connected ? h("span", { class: "pill ok" }, "Connected") : h("button", { class: "btn", type: "button", onclick: () => copyText(t.connect, "Command") }, "Copy the command")))),
+      setting("line", "After each task", "A short green line in Claude Code saying what was saved",
+        h("div", { class: "hstack" }, lineSw, h("span", { id: "line-label" }, "Show the saved line"))),
+      setting("lock", "Private folders", "Nothing from sessions in these folders, or inside them, is recorded or shown to an AI",
+        folders, folderForm, folderErr),
+      setting("shield", "Data safety", "Notes are on disk before leftoff confirms them; a damaged database restores itself",
+        rec.happened ? h("div", { class: "notice" }, icon("alert"), h("p", {},
+          `The database was repaired ${ago(rec.at)}. `,
+          rec.restored_from ? "It came back from a snapshot and later events were replayed. " : "No usable snapshot existed, so it started empty. ",
+          "The damaged files are kept in ", h("code", {}, rec.quarantined_to), ".")) : null,
+        snapState, h("div", { class: "hstack" }, snapBtn, checkBtn), checkOut, snapList)),
+    h("p", { class: "foot-note" }, `leftoff ${health.version} · running since ${fullTime(new Date(Date.now() - health.uptime_seconds * 1000).toISOString())} · changes are saved as you make them`)));
   drawFolders();
   drawSnaps();
 }
@@ -621,48 +725,60 @@ async function render() {
   const raw = location.hash.slice(1) || "/";
   const [path, query] = raw.split("?");
   const params = new URLSearchParams(query || "");
-  const nav = path.startsWith("/projects") || path.startsWith("/p/") || path.startsWith("/n/") ? "projects" : path.startsWith("/settings") ? "settings" : "search";
-  document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", false));
-  document.querySelector(`[data-nav="${nav}"]`)?.setAttribute("aria-current", "page");
+  const nav = path === "/settings" ? "settings" : path === "/search" ? "search" : path === "/" || path === "" ? "home" : "";
+  document.querySelectorAll("[data-nav]").forEach((a) => a.removeAttribute("aria-current"));
+  if (nav) document.querySelector(`[data-nav="${nav}"]`)?.setAttribute("aria-current", "page");
+  $("#side").classList.remove("open");
+  $("#menu").setAttribute("aria-expanded", "false");
+  main.replaceChildren(loading());
+  projectsCache = null; // counts, the sidebar and the running badge stay current
+  drawLive();
   try {
-    if (path === "/" || path === "") { document.title = "leftoff"; await searchView(params); return; }
-    if (path === "/projects") { document.title = "Projects · leftoff"; await projectsView(); }
-    else if (path.startsWith("/p/")) { const k = decodeURIComponent(path.slice(3)); document.title = baseName(k) + " · leftoff"; await projectView(k); }
-    else if (path.startsWith("/n/")) { document.title = "Note · leftoff"; await noteView(path.slice(3)); }
-    else if (path === "/settings") { document.title = "Settings · leftoff"; await settingsView(); }
-    else main.replaceChildren(h("div", { class: "empty" }, h("h2", {}, "Page not found"), h("a", { class: "btn", href: "#/" }, "Go to search")));
+    if (path === "/" || path === "") await homeView();
+    else if (path === "/search") { await searchView(params); return; }
+    else if (path.startsWith("/p/")) await projectView(decodeURIComponent(path.slice(3)));
+    else if (path.startsWith("/n/")) await noteView(path.slice(3));
+    else if (path === "/settings") await settingsView();
+    else {
+      setTitle("Not found");
+      main.replaceChildren(h("div", { class: "page" }, h("section", { class: "panel" },
+        empty("alert", "There's no page here", "The link may be old.", h("a", { class: "btn", href: "#/" }, "Go to the overview")))));
+    }
     main.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  } catch (e) {
-    main.replaceChildren(errorView(e));
-  }
+  } catch (e) { main.replaceChildren(problem(e)); }
 }
 window.addEventListener("hashchange", render);
 
-// "/" focuses search from anywhere
+// "/" opens search from anywhere
 document.addEventListener("keydown", (e) => {
   if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   e.preventDefault();
   const s = main.querySelector('input[type="search"]');
-  if (s) s.focus(); else location.hash = "#/";
+  if (s) s.focus(); else location.hash = "#/search";
 });
 
-// theme toggle
+// narrow screens: the sidebar folds into a menu
+$("#menu").addEventListener("click", () => {
+  const open = !$("#side").classList.contains("open");
+  $("#side").classList.toggle("open", open);
+  $("#menu").setAttribute("aria-expanded", String(open));
+});
+
+// theme: dark unless the light theme was chosen
 const themeBtn = $("#theme");
-function effectiveTheme() {
-  return document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-}
+const effectiveTheme = () => document.documentElement.dataset.theme === "light" ? "light" : "dark";
 function drawTheme() {
   const t = effectiveTheme();
-  themeBtn.replaceChildren(icon(t === "dark" ? "sun" : "moon"));
-  themeBtn.setAttribute("aria-label", t === "dark" ? "Switch to light theme" : "Switch to dark theme");
+  themeBtn.replaceChildren(icon(t === "dark" ? "sun" : "moon"), t === "dark" ? "Light theme" : "Dark theme");
+  themeBtn.setAttribute("aria-label", t === "dark" ? "Use the light theme" : "Use the dark theme");
 }
 themeBtn.addEventListener("click", () => {
   const next = effectiveTheme() === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
-  try { localStorage.setItem("leftoff-theme", next); } catch (_) { /* not saved; fine */ }
+  try { localStorage.setItem("leftoff-theme", next); } catch (_) { /* not remembered; fine */ }
   drawTheme();
 });
 drawTheme();

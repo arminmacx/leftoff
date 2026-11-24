@@ -2,4 +2,4 @@
 try {
   const t = localStorage.getItem("leftoff-theme");
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-} catch (_) { /* storage blocked: follow the system theme */ }
+} catch (_) { /* storage blocked: the dark default applies */ }

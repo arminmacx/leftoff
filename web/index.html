@@ -6,34 +6,52 @@
   <meta name="color-scheme" content="dark light">
   <title>leftoff</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="assets/fonts/ibm-plex-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/instrument-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/instrument-sans-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="assets/styles.css">
   <script src="assets/theme.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="top">
-    <div class="top-in">
-      <a class="brand" href="#/" aria-label="leftoff home">
-        <span class="brand-mark" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M4 18h10"/><path d="M4 12h16"/><path d="M4 6h7"/></svg></span>
-        <span>leftoff</span>
-      </a>
-      <nav class="nav" aria-label="Main">
-        <a href="#/" data-nav="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search</a>
-        <a href="#/projects" data-nav="projects"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Projects</a>
-        <a href="#/settings" data-nav="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg>Settings</a>
-      </nav>
-      <button class="icon-btn" id="theme" type="button" aria-label="Switch to light theme"></button>
+  <div class="app">
+    <aside class="side" id="side" aria-label="Navigation">
+      <div class="side-top">
+        <a class="brand" href="#/">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></svg></span>
+          <span class="brand-txt"><b>leftoff</b><span>Local memory</span></span>
+        </a>
+        <button class="menu-btn" id="menu" type="button" aria-expanded="false" aria-controls="side-body">Menu</button>
+      </div>
+      <div class="side-body" id="side-body">
+        <nav class="side-nav" aria-label="Main">
+          <a href="#/" data-nav="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Overview</a>
+          <a href="#/search" data-nav="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></svg>Search<kbd>/</kbd></a>
+          <a href="#/settings" data-nav="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</a>
+        </nav>
+        <p class="side-heading" id="projects-heading">Projects</p>
+        <ul class="side-projects" id="project-list" aria-labelledby="projects-heading"></ul>
+        <div class="side-foot">
+          <button class="theme" id="theme" type="button"></button>
+          <span class="ver" id="ver"></span>
+        </div>
+      </div>
+    </aside>
+    <div class="body">
+      <header class="topbar">
+        <div class="crumb"><h1 id="page-title"></h1><span class="pill brand">Local</span></div>
+        <dl class="ticker" id="ticker"></dl>
+        <span class="live" id="live" role="status"></span>
+      </header>
+      <main id="main" tabindex="-1"></main>
     </div>
-  </header>
-  <main id="main" tabindex="-1"></main>
+  </div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <dialog id="confirm" aria-labelledby="confirm-title">
     <h2 id="confirm-title"></h2>
     <p id="confirm-text"></p>
-    <div class="row">
-      <button class="btn" type="button" value="cancel" id="confirm-cancel">Cancel</button>
-      <button class="btn danger solid" type="button" value="ok" id="confirm-ok"></button>
+    <div class="dialog-actions">
+      <button class="btn" type="button" id="confirm-cancel">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-ok"></button>
     </div>
   </dialog>
   <script type="module" src="assets/app.js"></script>

@@ -389,7 +389,7 @@ WHERE n.user_id = ? AND n.id = ? AND (? = '' OR n.tool = ? OR p.shared = 1)`,
 	if err != nil {
 		return nil, err
 	}
-	const cols = `SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.project_id = ? AND (? = '' OR n.tool = ? OR p.shared = 1)`
+	cols := `SELECT n.id, p.key, n.tool, n.type, n.title, ` + excerptCol + `, n.created_at FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.user_id = ? AND n.project_id = ? AND (? = '' OR n.tool = ? OR p.shared = 1)`
 	older, err := s.hits(ctx, cols+` AND (n.created_at < ? OR (n.created_at = ? AND n.id < ?)) ORDER BY n.created_at DESC, n.id DESC LIMIT ?`,
 		userID, projectID, tool, tool, created, created, anchorID, before)
 	if err != nil {
@@ -416,10 +416,11 @@ func (s *Store) hits(ctx context.Context, q string, args ...any) ([]SearchHit, e
 	for rows.Next() {
 		var h SearchHit
 		var created int64
-		if err := rows.Scan(&h.ID, &h.Project, &h.Tool, &h.Type, &h.Title, &created); err != nil {
+		if err := rows.Scan(&h.ID, &h.Project, &h.Tool, &h.Type, &h.Title, &h.Excerpt, &created); err != nil {
 			return nil, err
 		}
 		h.CreatedAt = time.UnixMilli(created).UTC()
+		h.Excerpt = excerpt(h.Excerpt, h.Title)
 		out = append(out, h)
 	}
 	return out, rows.Err()

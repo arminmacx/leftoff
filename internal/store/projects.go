@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff-mem/internal/summary"
 )
 
 // Project list limits.
@@ -25,7 +26,15 @@ type ProjectSummary struct {
 	Tools    []string  `json:"tools"`
 	LastAt   time.Time `json:"last_at"`
 	Shared   bool      `json:"shared"`
+	// StoppedAt is the agent's last message in the project, shortened:
+	// where work left off.
+	StoppedAt string `json:"stopped_at"`
+	// OpenTasks counts unfinished tasks of the newest session that had tasks.
+	OpenTasks int `json:"open_tasks"`
 }
+
+// stoppedAtRunes caps the "where it stopped" line in the project list.
+const stoppedAtRunes = 220
 
 // SessionSummary is one recent session of a project.
 type SessionSummary struct {
@@ -52,7 +61,7 @@ func (s *Store) ListProjects(ctx context.Context, userID int64) ([]ProjectSummar
 // activity first; ordering happens before the limit.
 func (s *Store) projectRows(ctx context.Context, userID int64, key string) ([]ProjectSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT key, name, shared, created_at, notes, sessions, sess_at, note_at, tools FROM (
+SELECT key, name, shared, created_at, notes, sessions, sess_at, note_at, tools, stopped, open_tasks FROM (
   SELECT p.key, p.name, p.shared, p.created_at,
          (SELECT count(*) FROM notes n WHERE n.project_id = p.id) AS notes,
          (SELECT count(*) FROM sessions s WHERE s.project_id = p.id) AS sessions,
@@ -60,11 +69,17 @@ SELECT key, name, shared, created_at, notes, sessions, sess_at, note_at, tools F
          coalesce((SELECT max(n.updated_at) FROM notes n WHERE n.project_id = p.id), 0) AS note_at,
          coalesce((SELECT group_concat(tool, ',') FROM (
              SELECT DISTINCT tool FROM sessions s WHERE s.project_id = p.id
-             UNION SELECT DISTINCT tool FROM notes n WHERE n.project_id = p.id LIMIT ?)), '') AS tools
+             UNION SELECT DISTINCT tool FROM notes n WHERE n.project_id = p.id LIMIT ?)), '') AS tools,
+         coalesce((SELECT e.text FROM events e JOIN sessions s ON s.id = e.session_id
+                   WHERE s.user_id = p.user_id AND s.project_id = p.id AND e.kind = ? AND trim(e.text) <> ''
+                   ORDER BY e.at DESC, e.id DESC LIMIT 1), '') AS stopped,
+         (SELECT count(*) FROM tasks t WHERE t.status NOT IN ('completed', 'deleted') AND t.subject <> '' AND t.session_id = (
+             SELECT t2.session_id FROM tasks t2 JOIN sessions s2 ON s2.id = t2.session_id
+             WHERE s2.user_id = p.user_id AND s2.project_id = p.id ORDER BY t2.updated_at DESC LIMIT 1)) AS open_tasks
   FROM projects p WHERE p.user_id = ? AND (? = '' OR p.key = ?)
 )
 ORDER BY max(created_at, sess_at, note_at) DESC, key
-LIMIT ?`, maxToolsListedPer, userID, key, key, MaxProjects)
+LIMIT ?`, maxToolsListedPer, event.AssistantMessage, userID, key, key, MaxProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +89,7 @@ LIMIT ?`, maxToolsListedPer, userID, key, key, MaxProjects)
 		var p ProjectSummary
 		var created, sessAt, noteAt int64
 		var tools string
-		if err := rows.Scan(&p.Key, &p.Name, &p.Shared, &created, &p.Notes, &p.Sessions, &sessAt, &noteAt, &tools); err != nil {
+		if err := rows.Scan(&p.Key, &p.Name, &p.Shared, &created, &p.Notes, &p.Sessions, &sessAt, &noteAt, &tools, &p.StoppedAt, &p.OpenTasks); err != nil {
 			return nil, err
 		}
 		last := created
@@ -85,6 +100,7 @@ LIMIT ?`, maxToolsListedPer, userID, key, key, MaxProjects)
 			last = noteAt
 		}
 		p.LastAt = time.UnixMilli(last).UTC()
+		p.StoppedAt = summary.Shorten(p.StoppedAt, stoppedAtRunes)
 		p.Tools = []string{}
 		if tools != "" {
 			p.Tools = strings.Split(tools, ",")

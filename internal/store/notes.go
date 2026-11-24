@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/arminmacx/leftoff-mem/internal/summary"
 )
 
 // Limits on note fields (SPEC.md §6.3).
@@ -414,8 +416,19 @@ type SearchHit struct {
 	Tool      string    `json:"tool"`
 	Type      string    `json:"type"`
 	Title     string    `json:"title"`
+	Excerpt   string    `json:"excerpt"` // start of the body, one line
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// excerptRunes caps a search hit's excerpt.
+const excerptRunes = 160
+
+// excerptScanRunes is how much of a note body is read to build an excerpt:
+// enough for a body that repeats the title (up to 80 runes) plus the excerpt.
+const excerptScanRunes = 400
+
+// excerptCol selects the start of a note body for excerpt().
+var excerptCol = fmt.Sprintf("substr(n.body, 1, %d)", excerptScanRunes)
 
 // ftsQuery turns free text into a safe FTS5 query: every word must match,
 // and the last word also matches as a prefix (search as you type).
@@ -449,12 +462,12 @@ func (s *Store) Search(ctx context.Context, userID int64, q SearchQuery) ([]Sear
 	args := []any{}
 	match := ftsQuery(q.Text)
 	if match != "" {
-		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at
+		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, ` + excerptCol + `, n.created_at
 FROM notes_fts f JOIN notes n ON n.id = f.rowid JOIN projects p ON p.id = n.project_id
 WHERE notes_fts MATCH ? AND n.user_id = ?`)
 		args = append(args, match, userID)
 	} else {
-		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, n.created_at
+		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, ` + excerptCol + `, n.created_at
 FROM notes n JOIN projects p ON p.id = n.project_id
 WHERE n.user_id = ?`)
 		args = append(args, userID)
@@ -491,11 +504,29 @@ WHERE n.user_id = ?`)
 	for rows.Next() {
 		var h SearchHit
 		var created int64
-		if err := rows.Scan(&h.ID, &h.Project, &h.Tool, &h.Type, &h.Title, &created); err != nil {
+		if err := rows.Scan(&h.ID, &h.Project, &h.Tool, &h.Type, &h.Title, &h.Excerpt, &created); err != nil {
 			return nil, err
 		}
 		h.CreatedAt = time.UnixMilli(created).UTC()
+		h.Excerpt = excerpt(h.Excerpt, h.Title)
 		hits = append(hits, h)
 	}
 	return hits, rows.Err()
+}
+
+// excerpt makes a one-line preview of a note body, skipping a body that
+// only repeats the title.
+func excerpt(body, title string) string {
+	flat := strings.Join(strings.Fields(body), " ")
+	head := strings.TrimSuffix(title, "…")
+	// The body repeats the title only if the title ends on a word boundary.
+	if rest, ok := strings.CutPrefix(flat, head); ok && head != "" {
+		if r, _ := utf8.DecodeRuneInString(rest); rest == "" || !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flat = strings.TrimLeftFunc(rest, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) })
+		}
+	}
+	if flat == "" {
+		return ""
+	}
+	return summary.Shorten(flat, excerptRunes)
 }

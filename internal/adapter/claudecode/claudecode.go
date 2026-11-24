@@ -207,9 +207,9 @@ func Connected(settingsPath string) bool {
 	return err == nil && strings.Contains(string(data), HookMarker)
 }
 
-// Saved-line styling: a symbol that stands out even without colour, and a
-// green name. Colour codes in systemMessage are undocumented in Claude Code;
-// see SPEC.md §12 for what was observed.
+// Saved-line styling: the whole line in green, starting with a symbol that
+// stands out even without colour. Claude Code renders these colour codes in
+// systemMessage (confirmed by the owner 2026-11-23; see SPEC.md §12).
 const (
 	savedMark  = "◆ "
 	ansiGreen  = "\x1b[32m"
@@ -220,5 +220,5 @@ const (
 // SavedLine is the Stop hook's output: one short line shown to the user.
 // Claude Code shows "systemMessage" to the user, not to the model.
 func SavedLine(title string) ([]byte, error) {
-	return json.Marshal(map[string]string{"systemMessage": ansiGreen + savedMark + savedLabel + ansiReset + " · saved: " + title})
+	return json.Marshal(map[string]string{"systemMessage": ansiGreen + savedMark + savedLabel + " · saved: " + title + ansiReset})
 }

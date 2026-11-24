@@ -50,7 +50,7 @@ func TestHookSkipsPrivateFolders(t *testing.T) {
 func TestSavedLineCanBeHidden(t *testing.T) {
 	dir := t.TempDir()
 	stop := `{"session_id":"s","cwd":"/home/u/app","last_assistant_message":"Moved the cache into its own package."}`
-	if out := runHookWith(t, dir, "Stop", stop); !strings.Contains(out, "leftoff\\u001b[0m · saved: Moved the cache") {
+	if out := runHookWith(t, dir, "Stop", stop); !strings.Contains(out, "◆ leftoff · saved: Moved the cache") {
 		t.Fatalf("saved line missing: %q", out)
 	}
 	settings.Save(dir, settings.Settings{HideSavedLine: true})
