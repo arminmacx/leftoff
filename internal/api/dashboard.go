@@ -124,6 +124,55 @@ func (srv *Server) setSharing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, in)
 }
 
+// deleteProject: DELETE /api/v1/project?key=&private=1. With private=1
+// the folder is made private first, so events still waiting in the spool
+// are dropped instead of bringing the project back; if the delete then
+// fails, the earlier settings are put back.
+func (srv *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "key is required")
+		return
+	}
+	var before *settings.Settings
+	if r.URL.Query().Get("private") == "1" {
+		s, err := settings.Load(srv.store.Dir())
+		if err != nil {
+			writeError(w, http.StatusConflict, "The settings file couldn't be read, so the folder can't be made private; nothing was deleted. ("+err.Error()+")")
+			return
+		}
+		if !s.IsIgnored(key) {
+			next := s
+			next.Ignored = append(append([]string{}, s.Ignored...), key)
+			if err := settings.Save(srv.store.Dir(), next); err != nil {
+				var ve *settings.ValidationError
+				if errors.As(err, &ve) {
+					writeError(w, http.StatusBadRequest, ve.Msg+"; nothing was deleted")
+					return
+				}
+				srv.fail(w, r, err)
+				return
+			}
+			before = &s
+		}
+	}
+	srv.catchUp(r) // ingest waiting events now, so they go with the rest
+	if err := srv.store.DeleteProject(r.Context(), store.LocalUserID, key); err != nil {
+		if before != nil {
+			if rerr := settings.Save(srv.store.Dir(), *before); rerr != nil {
+				srv.log.Error("putting settings back after a failed project delete", "err", rerr)
+			}
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		srv.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // isPrivate reports whether a folder is one the user asked never to record.
 // Unreadable settings count as private: the list can't be checked.
 func (srv *Server) isPrivate(dir string) (bool, error) {

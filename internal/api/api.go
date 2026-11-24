@@ -64,6 +64,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/projects", srv.projects)
 	mux.HandleFunc("GET /api/v1/project", srv.project)
 	mux.HandleFunc("PATCH /api/v1/project", srv.setSharing)
+	mux.HandleFunc("DELETE /api/v1/project", srv.deleteProject)
 	mux.HandleFunc("GET /api/v1/settings", srv.getSettings)
 	mux.HandleFunc("PUT /api/v1/settings", srv.putSettings)
 	mux.HandleFunc("GET /api/v1/snapshots", srv.snapshots)

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -173,6 +175,46 @@ func (s *Store) SetShared(ctx context.Context, userID int64, key string, shared 
 		return err
 	} else if n == 0 {
 		return ErrNotFound
+	}
+	s.markDirty()
+	return nil
+}
+
+// DeleteProject removes a project and everything recorded in it: notes
+// (their keyword entries and vectors go with them through triggers),
+// sessions, events and tasks. Snapshots taken earlier still hold it.
+func (s *Store) DeleteProject(ctx context.Context, userID int64, key string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id int64
+	err = tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE user_id = ? AND key = ?`, userID, NormalizeProject(key)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM tasks WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`,
+		`DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`,
+		`DELETE FROM sessions WHERE project_id = ?`,
+		`DELETE FROM notes WHERE project_id = ?`,
+		`DELETE FROM projects WHERE id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	// Sessions and events have no change counter of their own; count the
+	// removal so a snapshot check sees the database changed.
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = value + 1 WHERE key = 'change_seq'`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	s.markDirty()
 	return nil

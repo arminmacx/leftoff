@@ -430,6 +430,10 @@ dialog::backdrop { background: rgba(3, 4, 6, 0.6); backdrop-filter: blur(3px); }
 dialog h2 { font-size: var(--fs-l); }
 dialog p { margin: 8px 0 22px; color: var(--ink-2); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.check { display: flex; gap: 10px; align-items: flex-start; margin: -8px 0 22px; padding: 12px; border: 1px solid var(--line-2); border-radius: 10px; cursor: pointer; }
+.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--brand); cursor: pointer; }
+.check span { display: grid; gap: 2px; }
+.check .muted { font-size: var(--fs-s); }
 .toasts { position: fixed; right: 24px; bottom: 24px; display: grid; gap: 8px; z-index: 60; max-width: calc(100vw - 32px); }
 .toast { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--raised); color: var(--ink); border: 1px solid var(--line-2); font-size: var(--fs-s); font-weight: 500; box-shadow: var(--shadow); animation: toast-in var(--calm) var(--out); }
 .toast svg.i { width: 16px; height: 16px; color: var(--up); }

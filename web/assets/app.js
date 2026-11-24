@@ -44,6 +44,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   back: '<path d="M14.5 6 8.5 12l6 6"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
   file: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/>',
@@ -149,10 +150,12 @@ function toast(msg, bad) {
   $("#toasts").append(t);
   setTimeout(() => t.remove(), bad ? TOAST_ERROR_MS : TOAST_MS);
 }
-function confirmDialog(title, text, okLabel) {
+// extra, if given, is shown under the text (the caller reads it afterwards).
+function confirmDialog(title, text, okLabel, extra) {
   const dlg = $("#confirm"), ok = $("#confirm-ok"), cancel = $("#confirm-cancel");
   $("#confirm-title").textContent = title;
   $("#confirm-text").textContent = text;
+  $("#confirm-extra").replaceChildren(...(extra ? [extra] : []));
   ok.textContent = okLabel;
   return new Promise((resolve) => {
     const done = (v) => { dlg.close(); ok.onclick = cancel.onclick = dlg.oncancel = null; resolve(v); };
@@ -478,6 +481,20 @@ async function projectView(key) {
     } catch (e) { toast(e.message, true); sw.disabled = false; }
   });
 
+  async function removeProject() {
+    const keep = h("input", { type: "checkbox", id: "keep-private" });
+    const option = h("label", { class: "check", for: "keep-private" }, keep,
+      h("span", {}, h("strong", {}, "Also keep this folder private"), h("span", { class: "muted" }, "Nothing new is recorded here. Without this, the next session in this folder starts a fresh memory.")));
+    const what = [plural(p.notes, "note", "notes"), plural(p.sessions, "session", "sessions")].join(" and ");
+    if (!(await confirmDialog(`Delete ${p.name}?`, `Its ${what} leave your memory for good. Older snapshots of the database still hold them.`, "Delete project", option))) return;
+    try {
+      await api("/project?key=" + encodeURIComponent(p.key) + (keep.checked ? "&private=1" : ""), { method: "DELETE" });
+      projectsCache = null;
+      toast(keep.checked ? "Project deleted; the folder is private" : "Project deleted");
+      location.hash = "#/";
+    } catch (e) { toast(e.message, true); }
+  }
+
   const head = h("section", { class: "panel project-head", "aria-label": "Project" },
     h("div", { class: "panel-body" },
       h("div", { class: "top" },
@@ -488,7 +505,8 @@ async function projectView(key) {
           h("div", { class: "share" },
             h("div", { class: "txt" }, h("strong", { id: "share-label" }, "Share between tools"),
               h("span", { id: "share-help" }, p.shared ? "Every tool reads this project's memory" : "Each tool reads only its own")),
-            sw))),
+            sw),
+          h("button", { class: "btn quiet danger", type: "button", onclick: removeProject }, icon("trash"), "Delete"))),
       h("div", { class: "stats" },
         stat("Last active", ago(p.last_at)),
         stat("Notes", p.notes),

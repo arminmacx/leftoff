@@ -115,6 +115,95 @@ func TestProjectsDetailAndSharing(t *testing.T) {
 	}
 }
 
+func TestDeleteProject(t *testing.T) {
+	h, s := newDashboard(t)
+	seed(t, s)
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app", "", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }); w.Code != 403 {
+		t.Fatalf("cross-site delete: %d", w.Code)
+	}
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if w := do(t, h, "GET", "/api/v1/project?key=/p/app", ""); w.Code != 404 {
+		t.Fatalf("deleted project still served: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/api/v1/search?q=linker", ""); strings.Contains(w.Body.String(), "linker") {
+		t.Fatal("deleted project's notes still found")
+	}
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app", ""); w.Code != 404 || !strings.Contains(w.Body.String(), "project not found") {
+		t.Fatalf("second delete: %d %s", w.Code, w.Body)
+	}
+	if w := do(t, h, "DELETE", "/api/v1/project", ""); w.Code != 400 {
+		t.Fatalf("no key: %d", w.Code)
+	}
+}
+
+func TestDeleteProjectKeepPrivate(t *testing.T) {
+	h, s := newDashboard(t)
+	seed(t, s)
+	ignored := func() string {
+		var out struct {
+			Ignored []string `json:"ignored_projects"`
+		}
+		json.Unmarshal(do(t, h, "GET", "/api/v1/settings", "").Body.Bytes(), &out)
+		return strings.Join(out.Ignored, ",")
+	}
+	// A failed delete puts the settings back.
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/nope&private=1", ""); w.Code != 404 || ignored() != "" {
+		t.Fatalf("missing project: %d, ignored %q", w.Code, ignored())
+	}
+	// Unreadable settings: refused, nothing deleted, file not replaced.
+	path := filepath.Join(s.Dir(), "settings.json")
+	os.WriteFile(path, []byte("{broken"), 0o600)
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app&private=1", ""); w.Code != http.StatusConflict {
+		t.Fatalf("broken settings: %d %s", w.Code, w.Body)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{broken" {
+		t.Fatalf("settings file replaced: %s", b)
+	}
+	if w := do(t, h, "GET", "/api/v1/project?key=/p/app", ""); w.Code != 200 {
+		t.Fatalf("project deleted despite refusal: %d", w.Code)
+	}
+	os.Remove(path)
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app&private=1", ""); w.Code != http.StatusNoContent || ignored() != "/p/app" {
+		t.Fatalf("private delete: %d, ignored %q", w.Code, ignored())
+	}
+	// A folder already private through a parent isn't added again.
+	if _, err := s.IngestBatch(context.Background(), store.LocalUserID, "b2", []event.Event{
+		{Tool: "claude-code", Session: "c2", Project: "/p/app/sub", Kind: event.UserPrompt, At: time.Now().UTC(), Text: "hi"},
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app/sub&private=1", ""); w.Code != http.StatusNoContent || ignored() != "/p/app" {
+		t.Fatalf("covered folder: %d, ignored %q", w.Code, ignored())
+	}
+}
+
+func TestDeleteProjectIngestsWaitingEventsFirst(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s, err := store.Open(context.Background(), store.Options{Dir: t.TempDir(), Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	seed(t, s)
+	// Stands in for a spool batch written before the delete but not yet ingested.
+	drain := func(ctx context.Context) error {
+		_, err := s.IngestBatch(ctx, store.LocalUserID, "late", []event.Event{
+			{Tool: "claude-code", Session: "c9", Project: "/p/app", Kind: event.UserPrompt, At: time.Now().UTC(), Text: "late prompt"},
+		}, 0)
+		return err
+	}
+	h := New(s, logger, "test", drain, nil).Handler()
+	if w := do(t, h, "DELETE", "/api/v1/project?key=/p/app", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	drain(context.Background()) // the helper's next round: the batch is already done
+	if ps, _ := s.ListProjects(context.Background(), store.LocalUserID); len(ps) != 0 {
+		t.Fatalf("waiting events brought the project back: %+v", ps)
+	}
+}
+
 func TestSettingsSnapshotsCheckTools(t *testing.T) {
 	h, _ := newDashboard(t)
 	if w := do(t, h, "PUT", "/api/v1/settings", `{"hide_saved_line":true,"ignored_projects":["/home/u/secret/"]}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"/home/u/secret"`) {
