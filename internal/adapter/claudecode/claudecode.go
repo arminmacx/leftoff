@@ -29,7 +29,7 @@ const (
 	MaxMessageRunes = 4000
 	MaxErrorRunes   = 1500 // kept from the end, where errors are
 	MaxCommandRunes = 500
-	MaxPathBytes    = 1024
+	MaxPathBytes    = adapter.MaxPathBytes
 )
 
 // Input is the subset of hook stdin we use.

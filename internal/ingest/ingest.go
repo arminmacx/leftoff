@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/deps"
 	"github.com/arminmacx/leftoff-mem/internal/event"
@@ -124,7 +126,18 @@ func (in *Ingester) Run(ctx context.Context) {
 // replyReaders read an agent's reply from a tool's session log, for tools
 // whose end-of-turn hook carries no reply text.
 var replyReaders = map[string]func(path string, size int64) string{
-	copilot.Tool: copilot.ReplyText,
+	copilot.Tool:     copilot.ReplyText,
+	antigravity.Tool: antigravity.ReplyText,
+}
+
+// outcomeReaders read whether a shell command succeeded from a tool's
+// session log, for tools whose hook doesn't say, starting near size (the
+// log's size when the hook ran). found is false while the command's entry
+// isn't in the log yet; ok is nil when the entry says the outcome can't be
+// known (e.g. the command still runs in the background).
+var outcomeReaders = map[string]func(path, ref string, size int64) (ok *bool, output string, found bool){
+	antigravity.Tool: antigravity.CommandOutcome,
+	codex.Tool:       codex.CommandOutcome,
 }
 
 // ReplyWait: when a turn ended moments ago, the helper waits up to this long
@@ -150,6 +163,27 @@ func waitForGrowth(path string, size int64, until time.Time) {
 // when the hook could only point at the tool's session log. This runs in
 // the helper, never in the hook, so the AI tool doesn't wait.
 func enrich(e *event.Event, now time.Time) {
+	if e.Kind == event.ToolCall && e.OK == nil && e.Transcript != "" {
+		if read := outcomeReaders[e.Tool]; read != nil {
+			until := e.At.Add(ReplyWait)
+			for {
+				info, err := os.Stat(e.Transcript)
+				if err != nil {
+					break // no log: recorded without an outcome
+				}
+				ok, out, found := read(e.Transcript, e.TranscriptRef, e.TranscriptSize)
+				if found {
+					e.OK, e.Text = ok, out
+					break
+				}
+				if !time.Now().Before(until) {
+					break // unknown outcome: recorded without one
+				}
+				// Read again only once the log has grown.
+				waitForGrowth(e.Transcript, info.Size(), until)
+			}
+		}
+	}
 	if e.Kind == event.AssistantMessage && e.Text == "" && e.Transcript != "" {
 		if read := replyReaders[e.Tool]; read != nil {
 			waitForGrowth(e.Transcript, e.TranscriptSize, e.At.Add(ReplyWait))

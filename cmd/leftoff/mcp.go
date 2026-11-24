@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/client"
 	"github.com/arminmacx/leftoff-mem/internal/current"
@@ -88,9 +89,14 @@ func mcpCommand(dir string, args []string) error {
 	if *tool == "" {
 		return errors.New("mcp needs -tool, e.g. -tool claude-code")
 	}
-	// The same project rule as the tool's hooks.
-	project := os.Getenv("CLAUDE_PROJECT_DIR")
-	if *tool == copilot.Tool {
+	// The same project rule as the tool's hooks. Only the tool's own
+	// variable counts: one tool started from inside another inherits the
+	// other's variables. agy starts MCP servers in the project folder.
+	var project string
+	switch *tool {
+	case claudecode.Tool:
+		project = os.Getenv("CLAUDE_PROJECT_DIR")
+	case copilot.Tool:
 		project = os.Getenv("COPILOT_PROJECT_DIR")
 	}
 	if project == "" {

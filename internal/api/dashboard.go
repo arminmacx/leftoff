@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/filedesc"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
@@ -215,12 +217,28 @@ func (srv *Server) tools(w http.ResponseWriter, r *http.Request) {
 		srv.fail(w, r, err)
 		return
 	}
+	agyHooks, err := antigravity.ConnectedHooksFile(srv.store.Dir())
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	codexHooks, err := codex.ConnectedHooksFile(srv.store.Dir())
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"tools": []toolStatus{{
 		ID: claudecode.Tool, Name: "Claude Code", Connected: claudecode.Connected(path), Where: path,
 		Connect: "leftoff connect " + claudecode.Tool,
 	}, {
 		ID: copilot.Tool, Name: "GitHub Copilot CLI", Connected: copilot.Connected(hooksDir), Where: hooksDir,
 		Connect: "leftoff connect " + copilot.Tool,
+	}, {
+		ID: antigravity.Tool, Name: "Antigravity CLI", Connected: antigravity.Connected(agyHooks), Where: agyHooks,
+		Connect: "leftoff connect " + antigravity.Tool,
+	}, {
+		ID: codex.Tool, Name: "OpenAI Codex CLI", Connected: codex.Connected(codexHooks), Where: codexHooks,
+		Connect: "leftoff connect " + codex.Tool,
 	}}})
 }
 

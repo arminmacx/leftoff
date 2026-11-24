@@ -30,6 +30,10 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 		}
 		hdir = d
 	}
+	hdir, err := filepath.Abs(hdir)
+	if err != nil {
+		return err
+	}
 	exe, err := executable()
 	if err != nil {
 		return err

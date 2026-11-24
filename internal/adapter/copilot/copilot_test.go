@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 )
 
@@ -143,14 +144,14 @@ func TestEditTools(t *testing.T) {
 	if ev := read(t, "postToolUseFailure", `{"sessionId":"s1","cwd":"/w","toolName":"edit","toolArgs":{"path":"/w/a.go"},"error":"no match"}`, nil); len(ev) != 0 {
 		t.Errorf("failed edit recorded: %+v", ev)
 	}
-	if got := PatchFiles("*** Begin Patch\n*** Delete File: old.go\n*** End Patch\n", "/w"); len(got) != 1 || got[0] != "/w/old.go" {
+	if got := adapter.PatchFiles("*** Begin Patch\n*** Delete File: old.go\n*** End Patch\n", "/w"); len(got) != 1 || got[0] != "/w/old.go" {
 		t.Errorf("deleted file: %v", got)
 	}
 }
 
 func TestReplyAfterHugeLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
-	huge := `{"type":"tool.execution_complete","data":{"result":{"content":"` + strings.Repeat("x", 2*MaxTranscriptLine) + `"}}}`
+	huge := `{"type":"tool.execution_complete","data":{"result":{"content":"` + strings.Repeat("x", 2*adapter.MaxTranscriptLine) + `"}}}`
 	content := `{"type":"user.message","data":{"content":"read the big file"}}` + "\n" + huge + "\n" +
 		`{"type":"assistant.message","data":{"content":"The file is a log dump."}}` + "\n"
 	write(t, path, content)

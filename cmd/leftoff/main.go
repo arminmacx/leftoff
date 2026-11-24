@@ -44,6 +44,10 @@ Usage:
   leftoff disconnect claude-code      remove them again
   leftoff connect copilot-cli         add leftoff's hooks and MCP server to GitHub Copilot CLI
   leftoff disconnect copilot-cli      remove them again
+  leftoff connect antigravity         add leftoff's hooks and MCP server to Antigravity CLI (agy)
+  leftoff disconnect antigravity      remove them again
+  leftoff connect codex               add leftoff's hooks and MCP server to OpenAI Codex CLI
+  leftoff disconnect codex            remove them again
   leftoff hook <tool> <event>         called by an AI tool's hooks (reads the event on stdin)
   leftoff mcp -tool <tool>            MCP server on stdin/stdout, called by an AI tool
   leftoff bench [-since 72h] [dir]    measure memory injected at session start in Claude Code transcripts

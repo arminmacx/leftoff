@@ -365,3 +365,23 @@ func TestNoNoteForUnreadableMessageWithoutEdits(t *testing.T) {
 		t.Fatalf("made a note from a code-only message: %v", r.Notes)
 	}
 }
+
+func TestEmptyReplyKeepsLastStoppedAt(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	b := newEvb("s1")
+	ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "move the cache" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Moved the cache into its own package." }),
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "and the tests" }),
+		// A reply that couldn't be read from the tool's log arrives empty.
+		b.e(event.AssistantMessage, nil),
+	)
+	card, err := s.Resume(context.Background(), LocalUserID, ResumeOptions{Project: b.project, Tool: b.tool, CurrentSession: "s2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(card, "Stopped at: Moved the cache into its own package.") {
+		t.Fatalf("card lost the last reply:\n%s", card)
+	}
+}

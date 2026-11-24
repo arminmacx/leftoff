@@ -5,6 +5,8 @@ package adapter
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/event"
@@ -37,4 +39,31 @@ type Adapter interface {
 	// user that a note was saved under title. nil means the tool has no way
 	// to show it.
 	SavedOutput(title string) ([]byte, error)
+}
+
+// RememberPath stores value under name in leftoff's data folder ("" forgets
+// it). Connect commands use it to record where they wrote a tool's hooks,
+// so the helper (whose environment may differ from the user's shell) checks
+// the same place.
+func RememberPath(dataDir, name, value string) error {
+	path := filepath.Join(dataDir, name)
+	if value == "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(value), 0o600)
+}
+
+// RememberedPath returns what RememberPath stored under name, or "".
+func RememberedPath(dataDir, name string) string {
+	b, err := os.ReadFile(filepath.Join(dataDir, name))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

@@ -50,6 +50,10 @@ type Event struct {
 	// when the hook runs. TranscriptSize is the log's size at that moment.
 	Transcript     string `json:"transcript,omitempty"`
 	TranscriptSize int64  `json:"transcript_size,omitempty"`
+	// TranscriptRef, on a tool_call whose hook didn't say whether the
+	// command succeeded, names the entry in Transcript that holds its
+	// outcome (tool-specific: a step index, a call ID).
+	TranscriptRef string `json:"transcript_ref,omitempty"`
 
 	// Deps lists dependencies added to package manifests that are
 	// uncommitted at the end of a turn.

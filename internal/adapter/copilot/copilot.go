@@ -5,8 +5,6 @@
 package copilot
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,17 +27,6 @@ const Tool = "copilot-cli"
 // Hook event names this adapter handles (Copilot's camelCase names, whose
 // payloads use camelCase fields).
 var Events = []string{"sessionStart", "userPromptSubmitted", "postToolUse", "postToolUseFailure", "agentStop", "sessionEnd"}
-
-// Limits for reading Copilot's session event log.
-const (
-	// MaxTranscriptTail is how much of the log before the point where a
-	// turn ended is read to find the agent's reply.
-	MaxTranscriptTail = 1 << 20
-	// MaxTranscriptLine: longer lines (big tool outputs) are skipped.
-	MaxTranscriptLine = 1 << 20
-	// transcriptReadBuffer is the read buffer; longer lines are read in parts.
-	transcriptReadBuffer = 64 << 10
-)
 
 // Input is the subset of hook stdin we use.
 type Input struct {
@@ -187,7 +174,7 @@ func (in Input) toolEvents(base event.Event, ok bool) []event.Event {
 			return nil
 		}
 		var out []event.Event
-		for _, p := range PatchFiles(patch, in.Cwd) {
+		for _, p := range adapter.PatchFiles(patch, in.Cwd) {
 			f := e
 			f.Kind, f.Path = event.FileEdit, p
 			out = append(out, f)
@@ -229,32 +216,6 @@ func errorText(raw json.RawMessage) string {
 	return obj.Message
 }
 
-// Patch header lines that name a file the patch changes.
-var patchFileHeaders = []string{"*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "}
-
-// PatchFiles lists the files an apply_patch patch changes, made absolute
-// against cwd, each once.
-func PatchFiles(patch, cwd string) []string {
-	var files []string
-	seen := map[string]bool{}
-	for _, line := range strings.Split(patch, "\n") {
-		for _, h := range patchFileHeaders {
-			if !strings.HasPrefix(line, h) {
-				continue
-			}
-			p := strings.TrimSpace(strings.TrimPrefix(line, h))
-			if p != "" && !filepath.IsAbs(p) && cwd != "" {
-				p = filepath.Join(cwd, p)
-			}
-			if p != "" && len(p) <= claudecode.MaxPathBytes && !seen[p] {
-				seen[p] = true
-				files = append(files, p)
-			}
-		}
-	}
-	return files
-}
-
 // ReplyText is the agent's reply for the turn that ended when Copilot's
 // session event log (events.jsonl) at path was size bytes long, cleaned
 // and cut to length, or "".
@@ -263,84 +224,29 @@ func ReplyText(path string, size int64) string {
 }
 
 // ReplyAt returns the last non-empty agent message of the turn that ended
-// when the log was size bytes long: messages after the last user prompt
-// before that point, up to the next user prompt after it.
+// when the log was size bytes long (see adapter.TurnReply).
 func ReplyAt(path string, size int64) string {
-	if path == "" {
-		return ""
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	var offset int64
-	if size > MaxTranscriptTail {
-		offset = size - MaxTranscriptTail
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return ""
+	return adapter.TurnReply(path, size, replyMarkers, func(b []byte) (adapter.LineKind, string) {
+		var l struct {
+			Type string `json:"type"`
+			Data struct {
+				Content string `json:"content"`
+			} `json:"data"`
 		}
-	}
-	type line struct {
-		Type string `json:"type"`
-		Data struct {
-			Content string `json:"content"`
-		} `json:"data"`
-	}
-	reply := ""
-	r := bufio.NewReaderSize(f, transcriptReadBuffer)
-	for {
-		b, n, readErr := nextLine(r, MaxTranscriptLine)
-		at := offset
-		offset += n
-		if readErr != nil && len(b) == 0 {
-			return reply
-		}
-		// Cheap filter before decoding: most lines are other event types.
-		if !bytes.Contains(b, []byte(`"assistant.message"`)) && !bytes.Contains(b, []byte(`"user.message"`)) {
-			continue
-		}
-		var l line
-		if json.Unmarshal(b, &l) != nil { // includes a line cut by the seek
-			continue
+		if json.Unmarshal(b, &l) != nil {
+			return adapter.OtherLine, ""
 		}
 		switch l.Type {
 		case "user.message":
-			if at >= size {
-				return reply // the next turn began
-			}
-			reply = "" // a later turn began before the end point
+			return adapter.PromptLine, ""
 		case "assistant.message":
-			if strings.TrimSpace(l.Data.Content) != "" {
-				reply = l.Data.Content
-			}
+			return adapter.ReplyLine, l.Data.Content
 		}
-	}
+		return adapter.OtherLine, ""
+	})
 }
 
-// nextLine reads one line without its newline. A line longer than max is
-// consumed but returned as nil. n counts every byte read.
-func nextLine(r *bufio.Reader, max int) (line []byte, n int64, err error) {
-	tooLong := false
-	for {
-		chunk, err := r.ReadSlice('\n')
-		n += int64(len(chunk))
-		if !tooLong {
-			if len(line)+len(chunk) > max {
-				tooLong, line = true, nil
-			} else {
-				line = append(line, chunk...)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		if tooLong {
-			return nil, n, err
-		}
-		return bytes.TrimSuffix(line, []byte("\n")), n, err
-	}
-}
+var replyMarkers = [][]byte{[]byte(`"assistant.message"`), []byte(`"user.message"`)}
 
 // StartOutput implements adapter.Adapter: Copilot adds sessionStart's
 // "additionalContext" to the session.
@@ -386,24 +292,14 @@ const rememberedHooksDirFile = "copilot-hooks-dir"
 // RememberHooksDir records hooksDir as the folder leftoff is connected in;
 // "" forgets it.
 func RememberHooksDir(dataDir, hooksDir string) error {
-	path := filepath.Join(dataDir, rememberedHooksDirFile)
-	if hooksDir == "" {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(hooksDir), 0o600)
+	return adapter.RememberPath(dataDir, rememberedHooksDirFile, hooksDir)
 }
 
 // ConnectedHooksDir is the hooks folder leftoff was connected in, or the
 // default folder when it hasn't been recorded.
 func ConnectedHooksDir(dataDir string) (string, error) {
-	if b, err := os.ReadFile(filepath.Join(dataDir, rememberedHooksDirFile)); err == nil && len(b) > 0 {
-		return string(b), nil
+	if d := adapter.RememberedPath(dataDir, rememberedHooksDirFile); d != "" {
+		return d, nil
 	}
 	return HooksDir()
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 	"github.com/arminmacx/leftoff-mem/internal/settings"
@@ -144,5 +145,15 @@ func TestEnrichWaitsForTheReply(t *testing.T) {
 	enrich(&old, time.Now())
 	if time.Since(start) > ReplyWait/2 {
 		t.Fatalf("old event waited %v", time.Since(start))
+	}
+}
+
+func TestEnrichDoesNotSpinWithoutTheLog(t *testing.T) {
+	e := event.Event{Tool: codex.Tool, Kind: event.ToolCall, Command: "make", At: time.Now(),
+		Transcript: filepath.Join(t.TempDir(), "missing.jsonl"), TranscriptRef: "c1"}
+	start := time.Now()
+	enrich(&e, time.Now())
+	if time.Since(start) > ReplyWait/4 || e.OK != nil {
+		t.Fatalf("took %v, ok=%v", time.Since(start), e.OK)
 	}
 }

@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/adapter"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/client"
 	"github.com/arminmacx/leftoff-mem/internal/current"
@@ -31,8 +33,10 @@ const (
 
 // adapters are the AI tools leftoff captures, by tool ID.
 var adapters = map[string]adapter.Adapter{
-	claudecode.Tool: claudecode.Adapter{},
-	copilot.Tool:    copilot.Adapter{},
+	claudecode.Tool:  claudecode.Adapter{},
+	copilot.Tool:     copilot.Adapter{},
+	antigravity.Tool: antigravity.Adapter{},
+	codex.Tool:       codex.Adapter{},
 }
 
 // hookCommand handles "leftoff hook <tool> <event>". It never fails the AI

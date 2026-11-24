@@ -110,7 +110,7 @@ ORDER BY s.last_at DESC LIMIT 1`,
 			add(60+i*10, "Asked: %s", summary.Shorten(p, resumePromptRunes))
 		}
 
-		stopped, err := s.texts(ctx, `SELECT text FROM events WHERE session_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, sessID, event.AssistantMessage)
+		stopped, err := s.texts(ctx, `SELECT text FROM events WHERE session_id = ? AND kind = ? AND coalesce(text, '') != '' ORDER BY id DESC LIMIT 1`, sessID, event.AssistantMessage)
 		if err != nil {
 			return "", err
 		}

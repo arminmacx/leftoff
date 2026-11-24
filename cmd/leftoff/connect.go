@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 )
 
@@ -51,8 +53,14 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	if len(args) > 0 && args[0] == copilot.Tool {
 		return connectCopilot(dir, explicitDir, args[1:])
 	}
+	if len(args) > 0 && args[0] == antigravity.Tool {
+		return connectAntigravity(dir, explicitDir, args[1:])
+	}
+	if len(args) > 0 && args[0] == codex.Tool {
+		return connectCodex(dir, explicitDir, args[1:])
+	}
 	if len(args) == 0 || args[0] != claudecode.Tool {
-		return errors.New("usage: leftoff connect claude-code [-settings file] [-no-mcp]\n       leftoff connect copilot-cli [-hooks-dir dir] [-no-mcp]")
+		return errors.New("usage: leftoff connect claude-code [-settings file] [-no-mcp]\n       leftoff connect copilot-cli [-hooks-dir dir] [-no-mcp]\n       leftoff connect antigravity [-hooks-file file] [-no-mcp]\n       leftoff connect codex [-hooks-file file] [-no-mcp]")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -136,8 +144,14 @@ func disconnectCommand(dir string, args []string) error {
 	if len(args) > 0 && args[0] == copilot.Tool {
 		return disconnectCopilot(dir, args[1:])
 	}
+	if len(args) > 0 && args[0] == antigravity.Tool {
+		return disconnectAntigravity(dir, args[1:])
+	}
+	if len(args) > 0 && args[0] == codex.Tool {
+		return disconnectCodex(dir, args[1:])
+	}
 	if len(args) == 0 || args[0] != claudecode.Tool {
-		return errors.New("usage: leftoff disconnect claude-code [-settings file]\n       leftoff disconnect copilot-cli [-hooks-dir dir]")
+		return errors.New("usage: leftoff disconnect claude-code [-settings file]\n       leftoff disconnect copilot-cli [-hooks-dir dir]\n       leftoff disconnect antigravity [-hooks-file file]\n       leftoff disconnect codex [-hooks-file file]")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -181,9 +195,13 @@ func disconnectCommand(dir string, args []string) error {
 	return nil
 }
 
-// withoutOurHooks drops leftoff's hook entries from one event's groups,
-// keeping everything else exactly as it was.
-func withoutOurHooks(v any) []any {
+// withoutOurHooks drops leftoff's Claude Code hook entries from one event's
+// groups, keeping everything else exactly as it was.
+func withoutOurHooks(v any) []any { return withoutHooks(v, hookMarker) }
+
+// withoutHooks drops hook entries whose command contains marker from one
+// event's groups (the Claude Code / Codex layout), keeping everything else.
+func withoutHooks(v any, marker string) []any {
 	groups, _ := v.([]any)
 	var out []any
 	for _, g := range groups {
@@ -196,7 +214,7 @@ func withoutOurHooks(v any) []any {
 		var keep []any
 		for _, h := range handlers {
 			if hm, ok := h.(map[string]any); ok {
-				if cmd, _ := hm["command"].(string); strings.Contains(cmd, hookMarker) {
+				if cmd, _ := hm["command"].(string); strings.Contains(cmd, marker) {
 					continue
 				}
 			}
