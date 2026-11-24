@@ -41,7 +41,7 @@
   --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.7);
 
   --t-change: #4cc9f0; --t-bugfix: #ff5d78; --t-decision: #a194ff; --t-gotcha: #ffb547;
-  --t-discovery: #3ddbd0; --t-progress: #2ee6a0; --t-todo: #f08cd2; --t-note: #a3abbc;
+  --t-discovery: #3ddbd0; --t-progress: #2ee6a0; --t-todo: #f08cd2; --t-note: #a3abbc; --t-commit: #b6e35b;
 
   --sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -67,7 +67,7 @@
   --glow: radial-gradient(120% 90% at 100% 0%, rgba(91, 75, 234, 0.1), transparent 60%);
   --shadow: 0 20px 50px -24px rgba(15, 20, 35, 0.3);
   --t-change: #16709c; --t-bugfix: #d42f4e; --t-decision: #5b4bea; --t-gotcha: #a76506;
-  --t-discovery: #0f8783; --t-progress: #0b7a51; --t-todo: #b23d92; --t-note: #4a5263;
+  --t-discovery: #0f8783; --t-progress: #0b7a51; --t-todo: #b23d92; --t-note: #4a5263; --t-commit: #4d6f0a;
 }
 /* ---------- base ---------- */
 *, *::before, *::after { box-sizing: border-box; }

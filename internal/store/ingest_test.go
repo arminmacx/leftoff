@@ -385,3 +385,137 @@ func TestEmptyReplyKeepsLastStoppedAt(t *testing.T) {
 		t.Fatalf("card lost the last reply:\n%s", card)
 	}
 }
+
+func TestCommitNotes(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	start := b.t
+	before := event.Commit{Hash: strings.Repeat("a", 40), At: start.Add(-time.Hour), Message: "Old work before the session"}
+	// Events come at start+1s (prompt), +2s (turn end), +3s (session end);
+	// each commit is made before the event that sees it.
+	c1 := event.Commit{Hash: "1111111" + strings.Repeat("0", 33), At: start.Add(1500 * time.Millisecond),
+		Message: "Add a rate limiter\n\nToken bucket per client.\n\nReviewed-by: x <x@y>\nSigned-off-by: u <u@y>",
+		Files:   []string{"/home/u/app/api/limit.go", "/home/u/app/api/limit_test.go"}}
+	c2 := event.Commit{Hash: "2222222" + strings.Repeat("0", 33), At: start.Add(3500 * time.Millisecond), Message: "Fix the 429 status"}
+	ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "add rate limiting" }),
+		b.e(event.AssistantMessage, func(e *event.Event) {
+			e.Text = "Added the limiter and committed it."
+			e.Commits = []event.Commit{c1, before} // git lists newest first
+		}),
+		b.e(event.SessionEnd, func(e *event.Event) { e.Commits = []event.Commit{c2, c1, before} }), // c1 seen again
+	)
+	var notes []struct{ title, body, files, source string }
+	rows, err := s.db.Query(`SELECT title, body, files, source FROM notes WHERE type = 'commit' ORDER BY created_at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var n struct{ title, body, files, source string }
+		rows.Scan(&n.title, &n.body, &n.files, &n.source)
+		notes = append(notes, n)
+	}
+	rows.Close()
+	if len(notes) != 2 {
+		t.Fatalf("%d commit notes, want 2 (one per commit, none before the session): %+v", len(notes), notes)
+	}
+	if n := notes[0]; n.title != "Add a rate limiter" || n.body != "1111111 · Token bucket per client." ||
+		n.files != `["api/limit.go","api/limit_test.go"]` || n.source != "rule:commit" {
+		t.Fatalf("first commit note: %+v", n)
+	}
+	if notes[1].title != "Fix the 429 status" || notes[1].body != "2222222" {
+		t.Fatalf("second commit note: %+v", notes[1])
+	}
+
+	card, err := s.Resume(ctx, LocalUserID, ResumeOptions{Project: b.project, Tool: b.tool, CurrentSession: "s2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(card, "Committed: Fix the 429 status (2222222); Add a rate limiter (1111111)") {
+		t.Fatalf("card has no Committed line:\n%s", card)
+	}
+	if strings.Contains(card, "commit: ") {
+		t.Fatalf("commit notes repeated among the recent notes:\n%s", card)
+	}
+}
+
+func TestLocalFileLinksKeepTheirName(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	b := newEvb("s1")
+	ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "read notes" }),
+		b.e(event.AssistantMessage, func(e *event.Event) {
+			e.Text = "The contents of [notes.txt](file:///w/proj/notes.txt#L2) are fine; see [the docs](https://example.com/x)."
+		}))
+	var text string
+	s.db.QueryRow(`SELECT text FROM events WHERE kind = ?`, event.AssistantMessage).Scan(&text)
+	if text != "The contents of notes.txt are fine; see [the docs](https://example.com/x)." {
+		t.Fatalf("stored text: %q", text)
+	}
+}
+
+func TestSplitCommitMessage(t *testing.T) {
+	for _, c := range []struct{ msg, subject, body string }{
+		{"Add limiter\n\nToken bucket.\n\nReviewed-By: Bot <x@y>\nSigned-Off-By: u <u@y>", "Add limiter", "Token bucket."},
+		{"Fix cache\n\nBug: the cache never expired entries.\nNow TTL is enforced.", "Fix cache", "Bug: the cache never expired entries. Now TTL is enforced."},
+		{"Only a subject", "Only a subject", ""},
+		{"Subject\n\nChange-Id: I123", "Subject", ""},
+		{"Subject\r\n\r\nBody line one\r\nline two", "Subject", "Body line one line two"},
+	} {
+		if s, b := splitCommitMessage(c.msg); s != c.subject || b != c.body {
+			t.Errorf("%q: got %q / %q", c.msg, s, b)
+		}
+	}
+}
+
+func TestCommitCreditedToTheTurnThatMadeIt(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	claude, codex := newEvb("cc"), newEvb("cx")
+	codex.tool = "codex"
+	codex.t = claude.t
+	// Codex commits during its turn; Claude Code's turn in the same project
+	// ends a little later and sees the same commit in git log.
+	fix := event.Commit{Hash: "3333333" + strings.Repeat("0", 33), At: claude.t.Add(30 * time.Second), Message: "Fix X"}
+	ingest(t, s, "b1",
+		claude.e(event.UserPrompt, func(e *event.Event) { e.Text = "look around" }),
+		codex.e(event.UserPrompt, func(e *event.Event) { e.Text = "fix X" }),
+	)
+	codex.t = fix.At.Add(5 * time.Second)
+	ingest(t, s, "b2", codex.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Fixed X and committed."; e.Commits = []event.Commit{fix} }))
+	var tool string
+	s.db.QueryRow(`SELECT tool FROM notes WHERE type = 'commit'`).Scan(&tool)
+	if tool != "codex" {
+		t.Fatalf("commit credited to %q", tool)
+	}
+
+	// The user deletes the note; Codex's next turn sees the commit in git
+	// log again but must not bring the note back (outside the new window).
+	if _, err := s.db.Exec(`DELETE FROM notes WHERE type = 'commit'`); err != nil {
+		t.Fatal(err)
+	}
+	codex.t = fix.At.Add(10 * time.Minute)
+	ingest(t, s, "b3",
+		codex.e(event.UserPrompt, func(e *event.Event) { e.Text = "next" }),
+		codex.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Done with the next thing."; e.Commits = []event.Commit{fix} }))
+	var n int
+	s.db.QueryRow(`SELECT count(*) FROM notes WHERE type = 'commit'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("a deleted commit note came back")
+	}
+}
+
+func TestLocalFileLinkEdgeCases(t *testing.T) {
+	for in, want := range map[string]string{
+		"see [foo(1).txt](file:///p/foo(1).txt) now":     "see foo(1).txt now",
+		"![shot](file:///p/a.png)":                       "![shot](file:///p/a.png)",
+		"[a.go](file:///p/a.go#L3) and [b](file:///p/b)": "a.go and b",
+	} {
+		if got := localFileLink.ReplaceAllString(in, "$1$2"); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

@@ -27,6 +27,7 @@ const (
 	resumeUncommitted = 5
 	resumeNotes       = 5
 	resumeOtherTools  = 2
+	resumeCommits     = 3 // commits of the last session, newest first
 )
 
 // ResumeOptions selects whose card to build.
@@ -117,6 +118,21 @@ ORDER BY s.last_at DESC LIMIT 1`,
 		if len(stopped) > 0 && strings.TrimSpace(stopped[0]) != "" {
 			add(95, "Stopped at: %s", summary.Shorten(stopped[0], resumeStopRunes))
 			stoppedTitle = summary.Title(stopped[0])
+		}
+
+		var lastSession string
+		if err := s.db.QueryRowContext(ctx, `SELECT tool_session FROM sessions WHERE id = ?`, sessID).Scan(&lastSession); err != nil {
+			return "", err
+		}
+		commits, err := s.texts(ctx, `
+SELECT title || ' (' || substr(body, 1, ?) || ')' FROM notes
+WHERE user_id = ? AND project_id = ? AND type = ? AND session = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+			commitShortHash, userID, projectID, TypeCommit, lastSession, resumeCommits)
+		if err != nil {
+			return "", err
+		}
+		if len(commits) > 0 {
+			add(80, "Committed: %s", strings.Join(commits, "; "))
 		}
 
 		// Tasks and edits come from the newest session that had any, so a
@@ -304,8 +320,8 @@ type noteLine struct {
 // notes are left out (the "Stopped at" line covers the latest one).
 func (s *Store) recentNotes(ctx context.Context, userID, projectID int64, tool string) ([]noteLine, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, type, title FROM notes WHERE user_id = ? AND project_id = ? AND (? = '' OR tool = ?) AND type <> 'progress'
-ORDER BY created_at DESC, id DESC LIMIT ?`, userID, projectID, tool, tool, resumeNotes)
+SELECT id, type, title FROM notes WHERE user_id = ? AND project_id = ? AND (? = '' OR tool = ?) AND type NOT IN ('progress', ?)
+ORDER BY created_at DESC, id DESC LIMIT ?`, userID, projectID, tool, tool, TypeCommit, resumeNotes)
 	if err != nil {
 		return nil, err
 	}

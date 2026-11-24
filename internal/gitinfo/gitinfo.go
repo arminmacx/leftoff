@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,4 +86,70 @@ func parsePorcelainZ(out string) []string {
 		}
 	}
 	return files
+}
+
+// MaxCommitFiles caps the changed files read per commit.
+const MaxCommitFiles = 50
+
+// Commits returns up to max commits of dir's repository committed at or
+// after since, newest first, with their changed files as absolute paths.
+// nil if dir is not a git work tree, git is missing, or it takes too long.
+func Commits(dir string, since time.Time, max int) []event.Commit {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() || max <= 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	root, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil
+	}
+	// Each commit: RS hash US committer-time US message US, then the
+	// changed files, NUL-separated (-z).
+	top := strings.TrimSpace(string(root))
+	// From the repository root, with settings that would change the output
+	// turned off: diff.relative would print paths relative to dir and drop
+	// the rest; log.showSignature would mix gpg lines into the file lists.
+	args := []string{"-c", "diff.relative=false", "-c", "log.showSignature=false", "-C", top, "log",
+		"--max-count=" + strconv.Itoa(max), "--format=%x1e%H%x1f%ct%x1f%B%x1f", "--name-only", "-z", "--no-renames"}
+	if !since.IsZero() {
+		args = append(args, "--since=@"+strconv.FormatInt(since.Unix(), 10))
+	}
+	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	if err != nil {
+		return nil
+	}
+	return parseLog(string(out), top)
+}
+
+func parseLog(out, root string) []event.Commit {
+	var commits []event.Commit
+	for _, rec := range strings.Split(out, "\x1e")[1:] {
+		hash, rest, ok := strings.Cut(rec, "\x1f")
+		if !ok {
+			continue
+		}
+		ts, rest, ok := strings.Cut(rest, "\x1f")
+		if !ok {
+			continue
+		}
+		i := strings.LastIndex(rest, "\x1f")
+		if i < 0 {
+			continue
+		}
+		sec, err := strconv.ParseInt(ts, 10, 64)
+		if err != nil || len(hash) < 7 {
+			continue
+		}
+		c := event.Commit{Hash: hash, At: time.Unix(sec, 0).UTC(), Message: strings.TrimSpace(rest[:i])}
+		for _, f := range strings.Split(rest[i+1:], "\x00") {
+			f = strings.TrimPrefix(f, "\n") // the newline git writes after the format
+			if f == "" || len(c.Files) == MaxCommitFiles {
+				continue
+			}
+			c.Files = append(c.Files, filepath.ToSlash(filepath.Join(root, filepath.FromSlash(f))))
+		}
+		commits = append(commits, c)
+	}
+	return commits
 }

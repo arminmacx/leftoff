@@ -41,7 +41,7 @@ const (
 )
 
 // NoteTypes are the allowed note types (SPEC.md §6.2).
-var NoteTypes = []string{"progress", "change", "bugfix", "decision", "gotcha", "discovery", "todo", "note"}
+var NoteTypes = []string{"progress", "change", "bugfix", "decision", "gotcha", "discovery", "todo", "note", TypeCommit}
 
 // Fixed note sources; rule-made notes use "rule:<name>".
 const (

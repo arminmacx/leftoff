@@ -71,6 +71,7 @@ const ICONS = {
   decision: '<path d="M7 4v16"/><path d="M7 9c0 4 10 2 10 7v4"/><circle cx="17" cy="6" r="2"/>',
   gotcha: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17v.01"/>',
   discovery: '<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.4 10.9c.6.5.9 1.2.9 2.1h5c0-.9.3-1.6.9-2.1A6 6 0 0 0 12 3z"/>',
+  commit: '<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>',
   progress: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
   todo: '<rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
   note: '<path d="M5.5 4.5h13v10l-5 5h-8z"/><path d="M13.5 19.5v-5h5"/>',
@@ -86,15 +87,16 @@ function icon(name, label) {
 }
 
 // ---------- note types ----------
-const TYPES = ["change", "bugfix", "decision", "gotcha", "discovery", "progress", "todo", "note"];
-const TYPE_LABEL = { progress: "Progress", change: "Change", bugfix: "Bug fix", decision: "Decision", gotcha: "Gotcha", discovery: "Discovery", todo: "To-do", note: "Note" };
-const TYPE_PLURAL = { progress: "Progress", change: "Changes", bugfix: "Bug fixes", decision: "Decisions", gotcha: "Gotchas", discovery: "Discoveries", todo: "To-dos", note: "Notes" };
+const TYPES = ["change", "commit", "bugfix", "decision", "gotcha", "discovery", "progress", "todo", "note"];
+const TYPE_LABEL = { progress: "Progress", change: "Change", commit: "Commit", bugfix: "Bug fix", decision: "Decision", gotcha: "Gotcha", discovery: "Discovery", todo: "To-do", note: "Note" };
+const TYPE_PLURAL = { progress: "Progress", change: "Changes", commit: "Commits", bugfix: "Bug fixes", decision: "Decisions", gotcha: "Gotchas", discovery: "Discoveries", todo: "To-dos", note: "Notes" };
 const tc = (t) => `--tc: var(--t-${TYPES.includes(t) ? t : "note"})`;
 const SOURCE_LABEL = {
   "rule:turn": "The agent's own summary at the end of a turn",
   "rule:fail-then-pass": "A command failed, then passed after an edit",
   "rule:new-dependency": "A dependency was added",
   "rule:repeated-error": "The same error in more than one session",
+  "rule:commit": "A git commit made during the session",
   explicit: "Saved on request",
   harvest: "Collected from the session",
   polish: "Tidied by the server's model",

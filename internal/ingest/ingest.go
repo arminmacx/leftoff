@@ -190,9 +190,21 @@ func enrich(e *event.Event, now time.Time) {
 			e.Text = read(e.Transcript, e.TranscriptSize)
 		}
 	}
-	if e.Kind != event.AssistantMessage || e.Changed != nil || now.Sub(e.At) > EnrichMaxAge {
+	fresh := now.Sub(e.At) <= EnrichMaxAge
+	if fresh && e.Commits == nil && (e.Kind == event.AssistantMessage || e.Kind == event.SessionEnd) {
+		e.Commits = gitinfo.Commits(e.Project, e.At.Add(-CommitLookback), MaxCommitsPerCheck)
+	}
+	if e.Kind != event.AssistantMessage || e.Changed != nil || !fresh {
 		return
 	}
 	e.Changed = gitinfo.Changed(e.Project)
 	e.Deps = deps.Added(e.Changed)
 }
+
+// Commit capture (SPEC.md §5.3h): at the end of a turn or session the
+// helper reads commits made since CommitLookback before it, at most
+// MaxCommitsPerCheck; ingestion keeps those from the session itself.
+const (
+	CommitLookback     = 24 * time.Hour
+	MaxCommitsPerCheck = 20
+)

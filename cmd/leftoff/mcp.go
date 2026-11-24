@@ -58,7 +58,7 @@ type resumeIn struct{}
 
 type searchIn struct {
 	Query string `json:"query,omitempty" jsonschema:"words to look for; empty lists the newest notes"`
-	Type  string `json:"type,omitempty" jsonschema:"only notes of this type: progress, change, bugfix, decision, gotcha, discovery, todo, note"`
+	Type  string `json:"type,omitempty" jsonschema:"only notes of this type: progress, change, bugfix, decision, gotcha, discovery, todo, note, commit"`
 	Limit int    `json:"limit,omitempty" jsonschema:"most results to return (default 10, max 100)"`
 }
 

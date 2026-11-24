@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -155,5 +156,27 @@ func TestEnrichDoesNotSpinWithoutTheLog(t *testing.T) {
 	enrich(&e, time.Now())
 	if time.Since(start) > ReplyWait/4 || e.OK != nil {
 		t.Fatalf("took %v, ok=%v", time.Since(start), e.OK)
+	}
+}
+
+func TestEnrichAddsCommitsToFreshEnds(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@t"}, {"config", "user.name", "t"}, {"commit", "-q", "--allow-empty", "-m", "Wire the limiter"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	end := event.Event{Tool: "codex", Kind: event.SessionEnd, Project: dir, At: time.Now()}
+	enrich(&end, time.Now())
+	if len(end.Commits) != 1 || end.Commits[0].Message != "Wire the limiter" {
+		t.Fatalf("fresh session end: %+v", end.Commits)
+	}
+	old := event.Event{Tool: "codex", Kind: event.SessionEnd, Project: dir, At: time.Now().Add(-time.Hour)}
+	enrich(&old, time.Now())
+	if old.Commits != nil {
+		t.Fatalf("a replayed old event read git: %+v", old.Commits)
 	}
 }

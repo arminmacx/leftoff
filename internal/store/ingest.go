@@ -146,6 +146,11 @@ func (in *ingestTx) apply(e event.Event) (ok bool, notes []int64, err error) {
 	// One path form everywhere, so the same file is never counted twice
 	// (Windows tools report backslashes, git reports slashes).
 	e.Path = filepath.ToSlash(e.Path)
+	if e.Kind == event.AssistantMessage {
+		// Agents link local files as [name](file:///abs/path#L2): keep the
+		// name, drop the address (it costs card tokens and says nothing new).
+		e.Text = localFileLink.ReplaceAllString(e.Text, "$1$2")
+	}
 	sig := ""
 	if e.Kind == event.ToolCall && e.OK != nil && !*e.OK {
 		sig = ErrorSignature(e.Text)
@@ -167,6 +172,11 @@ INSERT INTO events (session_id, kind, at, turn, text, path, command, tool_name, 
 	switch e.Kind {
 	case event.SessionEnd:
 		_, err = in.tx.ExecContext(in.ctx, `UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ?`, at, e.Reason, ref.id)
+		if err == nil {
+			var ids []int64
+			ids, err = in.commitNotes(ref, e, eventID, at)
+			notes = append(notes, ids...)
+		}
 	case event.TaskUpdate:
 		if e.TaskID != "" {
 			_, err = in.tx.ExecContext(in.ctx, `
@@ -189,6 +199,11 @@ ON CONFLICT (session_id, task_id) DO UPDATE SET
 		if err == nil {
 			var ids []int64
 			ids, err = in.newDependencies(ref, e, eventID, at)
+			notes = append(notes, ids...)
+		}
+		if err == nil {
+			var ids []int64
+			ids, err = in.commitNotes(ref, e, eventID, at)
 			notes = append(notes, ids...)
 		}
 	case event.ToolCall:
@@ -448,6 +463,10 @@ const (
 	MaxDepNotesPerTurn = 3
 	maxSignatureRunes  = 160
 )
+
+// localFileLink is a Markdown link to a local file.
+// Not an image (![…](…)); one level of brackets in the path is allowed.
+var localFileLink = regexp.MustCompile(`(^|[^!])\[([^\]\n]+)\]\(file://(?:[^()\s]|\([^()\s]*\))*\)`)
 
 var (
 	sigPath   = regexp.MustCompile(`(?:[A-Za-z]:)?[\\/]?[\w.\-]+(?:[\\/][\w.\-]+)+`)

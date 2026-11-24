@@ -58,6 +58,18 @@ type Event struct {
 	// Deps lists dependencies added to package manifests that are
 	// uncommitted at the end of a turn.
 	Deps []Dependency `json:"deps,omitempty"`
+
+	// Commits are recent commits of the project's repository, read by the
+	// helper at the end of a turn or session (SPEC.md §5.3h).
+	Commits []Commit `json:"commits,omitempty"`
+}
+
+// Commit is one commit read from git log.
+type Commit struct {
+	Hash    string    `json:"hash"`
+	At      time.Time `json:"at"` // committer time
+	Message string    `json:"message"`
+	Files   []string  `json:"files,omitempty"` // absolute
 }
 
 // Dependency is one package added to a manifest.
