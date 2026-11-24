@@ -276,8 +276,28 @@ func (srv *Server) meaningStatus(w http.ResponseWriter, r *http.Request) {
 		srv.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"enabled": meaning.Enabled(srv.store.Dir()), "indexed": done, "total": total,
-		"model": embed.ModelName, "loaded": embed.Loaded(),
-	})
+		"model": embed.ModelName,
+	}
+	st := embed.CurrentStatus()
+	out["loaded"], out["dir"] = st.Loaded, embed.Dir()
+	if !st.Repaired.IsZero() {
+		out["repaired_at"] = st.Repaired
+	}
+	if st.Err != nil {
+		out["error"], out["error_at"], out["retry_at"] = st.Err.Error(), st.ErrAt, st.RetryAt
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// meaningRetry loads the search model now, even if a recent load failed,
+// then answers like meaningStatus.
+func (srv *Server) meaningRetry(w http.ResponseWriter, r *http.Request) {
+	if meaning.Enabled(srv.store.Dir()) { // switched off: nothing to load
+		if err := embed.Retry(); err != nil {
+			srv.log.Error("search by meaning: loading the model failed", "err", err)
+		}
+	}
+	srv.meaningStatus(w, r)
 }

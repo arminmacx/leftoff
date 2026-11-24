@@ -49,6 +49,9 @@ Usage:
   leftoff disconnect antigravity      remove them again
   leftoff connect codex               add leftoff's hooks and MCP server to OpenAI Codex CLI
   leftoff disconnect codex            remove them again
+  leftoff meaning check               test search by meaning (its model files, and the running leftoff)
+  leftoff meaning repair              rewrite the search model's files from the copy inside leftoff
+  leftoff meaning retry               make the running leftoff load the search model again now
   leftoff hook <tool> <event>         called by an AI tool's hooks (reads the event on stdin)
   leftoff mcp -tool <tool>            MCP server on stdin/stdout, called by an AI tool
   leftoff bench [-since 72h] [dir]    measure memory injected at session start in Claude Code transcripts
@@ -97,6 +100,8 @@ func run(args []string, logger *slog.Logger) error {
 		return serve(dir, rest[1:], logger)
 	case "db":
 		return dbCommand(dir, rest[1:], logger)
+	case "meaning":
+		return meaningCommand(dir, rest[1:])
 	case "hook":
 		return hookCommand(dir, rest[1:])
 	case "mcp":

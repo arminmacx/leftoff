@@ -5,6 +5,8 @@
 // leftoff's built-in model files:
 //
 //   - vocab.txt: one word piece per line; line number = token ID.
+//   - model.sha256: the SHA-256 of model.bin and vocab.txt (in that
+//     order), in hex, so leftoff can tell a damaged copy from a good one.
 //   - model.bin: a JSON header line {"tensors":[{name, shape, kind, offset}],
 //     "config":{…}}, then the tensor data. kind "q8": per row a float32
 //     scale then int8 values (row = scale × values); kind "f32": float32
@@ -15,7 +17,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -135,8 +139,14 @@ func main() {
 	head, err := json.Marshal(map[string]any{"tensors": infos, "config": cfg})
 	check(err)
 	check(os.MkdirAll(out, 0o755))
-	check(os.WriteFile(filepath.Join(out, "vocab.txt"), []byte(strings.Join(vocab, "\n")+"\n"), 0o644))
-	check(os.WriteFile(filepath.Join(out, "model.bin"), append(append(head, '\n'), body...), 0o644))
+	vocabData := []byte(strings.Join(vocab, "\n") + "\n")
+	modelData := append(append(head, '\n'), body...)
+	sum := sha256.New()
+	sum.Write(modelData)
+	sum.Write(vocabData)
+	check(os.WriteFile(filepath.Join(out, "vocab.txt"), vocabData, 0o644))
+	check(os.WriteFile(filepath.Join(out, "model.bin"), modelData, 0o644))
+	check(os.WriteFile(filepath.Join(out, "model.sha256"), []byte(hex.EncodeToString(sum.Sum(nil))+"\n"), 0o644))
 	fmt.Printf("%d tensors, %d bytes; largest per-row cosine loss from 8-bit storage: %.6f\n", len(infos), len(body), worst)
 }
 

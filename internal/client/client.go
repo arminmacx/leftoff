@@ -138,3 +138,26 @@ func (c *Client) CreateNote(ctx context.Context, n store.NewNote) (store.Note, e
 	err := c.do(ctx, http.MethodPost, "/api/v1/notes", n, &out)
 	return out, err
 }
+
+// MeaningStatus is the helper's view of search by meaning.
+type MeaningStatus struct {
+	Enabled bool      `json:"enabled"`
+	Indexed int       `json:"indexed"`
+	Total   int       `json:"total"`
+	Model   string    `json:"model"`
+	Loaded  bool      `json:"loaded"`
+	Error   string    `json:"error"`
+	ErrorAt time.Time `json:"error_at"`
+	RetryAt time.Time `json:"retry_at"`
+	Dir     string    `json:"dir"`
+}
+
+// Meaning returns the helper's search-by-meaning status; with retry, the
+// helper first tries to load the model again.
+func (c *Client) Meaning(ctx context.Context, retry bool) (MeaningStatus, error) {
+	var st MeaningStatus
+	if retry {
+		return st, c.do(ctx, http.MethodPost, "/api/v1/meaning/retry", struct{}{}, &st)
+	}
+	return st, c.do(ctx, http.MethodGet, "/api/v1/meaning", nil, &st)
+}

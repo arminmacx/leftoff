@@ -662,10 +662,24 @@ async function settingsView() {
 
   const meaningSw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!prefs.meaning_search_off), "aria-labelledby": "meaning-label" });
   const meaningState = h("p", { class: "status", role: "status" });
+  const retryBtn = h("button", { class: "btn", type: "button", hidden: true }, "Try again");
+  retryBtn.addEventListener("click", async () => {
+    retryBtn.disabled = true;
+    try {
+      meaning = await api("/meaning/retry", { method: "POST", body: {} });
+      toast(meaning.error ? "The model still doesn't load" : "Search by meaning works again", !!meaning.error);
+    } catch (e) { toast(e.message, true); }
+    retryBtn.disabled = false;
+    drawMeaning();
+  });
   const drawMeaning = () => {
+    const failed = !prefs.meaning_search_off && meaning && meaning.error;
+    meaningState.className = "status" + (failed ? " bad" : "");
+    retryBtn.hidden = !failed;
     meaningState.textContent = prefs.meaning_search_off
       ? "Off: searches match your words only."
       : !meaning ? "On. The indexing status couldn't be read just now."
+      : failed ? `Not working: the search model didn't load (${meaning.error}). Searches use your words only until it does. leftoff repairs the model's files and tries again by itself within a minute, or try now.`
       : `${meaning.indexed} of ${plural(meaning.total, "note", "notes")} indexed. The model is built into leftoff; nothing is downloaded or sent anywhere.`;
   };
   meaningSw.addEventListener("click", async () => {
@@ -738,7 +752,7 @@ async function settingsView() {
       setting("line", "After each task", "A short green line in Claude Code saying what was saved",
         h("div", { class: "hstack" }, lineSw, h("span", { id: "line-label" }, "Show the saved line"))),
       setting("search", "Search by meaning", "Also finds notes that say the same thing in other words; weak matches are never shown",
-        h("div", { class: "hstack" }, meaningSw, h("span", { id: "meaning-label" }, "Search by meaning")), meaningState),
+        h("div", { class: "hstack" }, meaningSw, h("span", { id: "meaning-label" }, "Search by meaning")), meaningState, retryBtn),
       setting("lock", "Private folders", "Nothing from sessions in these folders, or inside them, is recorded or shown to an AI",
         folders, folderForm, folderErr),
       setting("shield", "Data safety", "Notes are on disk before leftoff confirms them; a damaged database restores itself",

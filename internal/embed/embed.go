@@ -1,9 +1,10 @@
 // Package embed turns text into vectors for search by meaning (SPEC.md
 // §8.2). The model is all-MiniLM-L6-v2 (a 6-layer BERT sentence encoder,
-// Apache-2.0, model/LICENSE.txt), run in plain Go. Its weights are built
-// into the binary (large matrices as 8-bit rows, model/model.bin), so
-// nothing is downloaded. They are expanded into memory on first use and
-// released after IdleUnload without use.
+// Apache-2.0, model/LICENSE.txt), run in plain Go. It is used from its own
+// files in the data folder, which are rewritten from a spare copy built into
+// the program when missing or damaged (files.go), so nothing is downloaded.
+// The weights (large matrices as 8-bit rows) are expanded into memory on
+// first use and released after IdleUnload without use.
 package embed
 
 import (
@@ -39,11 +40,18 @@ const IdleUnload = 5 * time.Minute
 // Workers is how many CPU cores one embedding uses at most.
 var Workers = max(1, runtime.NumCPU()/2)
 
+// RetryAfter: after the model failed to load, it is not tried again for
+// this long (unless Retry is called), so a lasting problem doesn't cost CPU
+// or fill the log on every search and indexing round.
+const RetryAfter = time.Minute
+
 var (
 	//go:embed model/vocab.txt
 	vocabFile string
 	//go:embed model/model.bin
 	modelFile []byte
+	//go:embed model/model.sha256
+	modelSum string
 )
 
 const (
@@ -75,11 +83,49 @@ type model struct {
 	eps           float32
 }
 
+// state's lock is only held briefly, so status reads never wait on disk
+// work; loadMu serializes the slow work (reading, checking, repairing and
+// expanding the model files) so two loads or repairs never overlap.
+var loadMu sync.Mutex
+
 var state struct {
 	sync.Mutex
-	m       *model
-	lastUse time.Time
-	timer   *time.Timer
+	m          *model
+	lastUse    time.Time
+	timer      *time.Timer
+	loadErr    error // the last failed load, until a load succeeds
+	errAt      time.Time
+	repairedAt time.Time // when the data-folder copy was last rewritten from the spare
+}
+
+// Status describes whether the model is usable right now.
+type Status struct {
+	Loaded   bool      // the weights are in memory
+	Err      error     // the last load failed with this (nil: fine or not tried yet)
+	ErrAt    time.Time // when
+	RetryAt  time.Time // when it will be tried again by itself
+	Repaired time.Time // when its files were last rewritten from the spare (zero: never)
+}
+
+// CurrentStatus reports the model's state without loading it.
+func CurrentStatus() Status {
+	state.Lock()
+	defer state.Unlock()
+	st := Status{Loaded: state.m != nil, Err: state.loadErr, ErrAt: state.errAt, Repaired: state.repairedAt}
+	if state.loadErr != nil {
+		st.RetryAt = state.errAt.Add(RetryAfter)
+	}
+	return st
+}
+
+// Retry loads the model now, even if a recent load failed, and returns the
+// result.
+func Retry() error {
+	state.Lock()
+	state.loadErr = nil
+	state.Unlock()
+	_, err := acquire()
+	return err
 }
 
 // Vector embeds text. It returns a nil vector (and no error) for a text
@@ -108,28 +154,46 @@ func Cosine(a, b []float32) float32 {
 	return s
 }
 
-// Loaded reports whether the weights are in memory.
-func Loaded() bool {
-	state.Lock()
-	defer state.Unlock()
-	return state.m != nil
-}
-
 func acquire() (*model, error) {
+	if m, err, done := inUse(); done {
+		return m, err
+	}
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	if m, err, done := inUse(); done { // loaded (or failed) while we waited
+		return m, err
+	}
+	m, err := safeLoad(Dir())
 	state.Lock()
 	defer state.Unlock()
-	if state.m == nil {
-		m, err := load()
-		if err != nil {
-			return nil, err
-		}
-		state.m = m
+	if err != nil {
+		state.loadErr, state.errAt = err, time.Now()
+		return nil, err
 	}
+	state.m, state.loadErr = m, nil
 	state.lastUse = time.Now()
 	if state.timer == nil {
 		state.timer = time.AfterFunc(IdleUnload, releaseIfIdle)
 	}
-	return state.m, nil
+	return m, nil
+}
+
+// inUse returns the loaded model (marking it used), or the recent load
+// error; done is false when a load should be attempted.
+func inUse() (m *model, err error, done bool) {
+	state.Lock()
+	defer state.Unlock()
+	if state.m != nil {
+		state.lastUse = time.Now()
+		if state.timer == nil {
+			state.timer = time.AfterFunc(IdleUnload, releaseIfIdle)
+		}
+		return state.m, nil, true
+	}
+	if state.loadErr != nil && time.Since(state.errAt) < RetryAfter {
+		return nil, state.loadErr, true
+	}
+	return nil, nil, false
 }
 
 func releaseIfIdle() {
@@ -312,8 +376,24 @@ func dot(a, b []float32) float32 {
 	return s0 + s1 + s2 + s3
 }
 
-// load expands the built-in model file (see gen/main.go for its layout).
-func load() (*model, error) {
+// safeLoad loads the model files (repairing them if needed), with a
+// malformed file turned into an error rather than a crash of the helper.
+// The caller holds loadMu.
+func safeLoad(dir string) (m *model, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			m, err = nil, fmt.Errorf("embed: the search model files are malformed (%v); run: leftoff meaning repair", r)
+		}
+	}()
+	modelData, vocab, _, err := modelFiles(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	return load(modelData, vocab)
+}
+
+// load expands the model files (see gen/main.go for their layout).
+func load(modelFile []byte, vocabFile string) (*model, error) {
 	nl := bytes.IndexByte(modelFile, '\n')
 	if nl < 0 {
 		return nil, fmt.Errorf("embed: model file has no header")

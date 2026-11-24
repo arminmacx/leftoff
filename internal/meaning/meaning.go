@@ -65,10 +65,41 @@ func Query(ctx context.Context, dataDir string, q store.SearchQuery) (store.Sear
 func Run(ctx context.Context, s *store.Store, logger *slog.Logger) {
 	t := time.NewTicker(IndexEvery)
 	defer t.Stop()
+	var lastErr string // logged once, not on every round
+	embed.SetDataDir(s.Dir())
+	if Enabled(s.Dir()) {
+		fc, err := embed.Check()
+		switch {
+		case err != nil:
+			logger.Error("search by meaning: the model can't be used; searches use keywords only", "err", err)
+			lastErr = err.Error()
+		case fc.Repaired:
+			logger.Info("search by meaning: model files written from the copy inside leftoff", "dir", embed.Dir())
+		}
+		if !fc.SpareOK {
+			logger.Warn("search by meaning: the spare model copy inside leftoff is damaged; the files in the data folder still work, but reinstall leftoff when convenient")
+		}
+	}
 	for {
 		if Enabled(s.Dir()) {
-			if err := indexAll(ctx, s); err != nil && ctx.Err() == nil {
-				logger.Error("meaning index", "err", err)
+			// After a failure, look again every RetryAfter even when nothing
+			// needs indexing: a repaired file then works without a search.
+			if st := embed.CurrentStatus(); st.Err != nil && !time.Now().Before(st.RetryAt) {
+				if _, err := embed.Check(); err == nil {
+					logger.Info("search by meaning: the model files are fine again")
+					lastErr = ""
+				}
+			}
+			err := indexAll(ctx, s)
+			switch {
+			case err != nil && ctx.Err() == nil && err.Error() != lastErr:
+				logger.Error("search by meaning: indexing stopped; searches use keywords only until it works", "err", err)
+				lastErr = err.Error()
+			case err == nil && lastErr != "" && embed.CurrentStatus().Loaded:
+				// Only once the model really loaded: a round with nothing to
+				// index proves nothing.
+				logger.Info("search by meaning works again")
+				lastErr = ""
 			}
 		}
 		select {
