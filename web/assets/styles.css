@@ -103,8 +103,16 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 }
 .side-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--panel-hi); border: 1px solid var(--line-2); flex: none; }
-.brand-mark svg { width: 16px; height: 16px; fill: var(--brand); }
+/* the mark is the graph's core: a lit hexagon carrying the bookmark */
+.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; flex: none; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--brand) 35%, transparent)); }
+.brand-mark svg { width: 32px; height: 32px; }
+.brand-mark .lo-lit { stop-color: var(--brand); }
+.brand-mark .lo-deep { stop-color: var(--brand-deep); }
+.brand-mark .lo-edge { fill: none; stroke: var(--brand); stroke-width: 1; opacity: 0.55; }
+.brand-mark .lo-face { fill: url(#lo-face); }
+.brand-mark .lo-facet { fill: rgba(255, 255, 255, 0.14); }
+.brand-mark .lo-inner { fill: none; stroke: rgba(255, 255, 255, 0.3); stroke-width: 0.8; }
+.brand-mark .lo-mark { fill: rgba(255, 255, 255, 0.95); }
 .brand-txt { display: grid; line-height: 1.2; }
 .brand-txt b { font-weight: 600; font-size: var(--fs-m); letter-spacing: -0.02em; }
 .brand-txt span { color: var(--ink-3); font-size: var(--fs-xs); }

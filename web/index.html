@@ -17,7 +17,17 @@
     <aside class="side" id="side" aria-label="Navigation">
       <div class="side-top">
         <a class="brand" href="#/">
-          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></svg></span>
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32">
+            <defs>
+              <linearGradient id="lo-face" x1="0" y1="0" x2="1" y2="1"><stop class="lo-lit" offset="0"/><stop class="lo-deep" offset="1"/></linearGradient>
+              <clipPath id="lo-clip"><polygon points="16,3.5 26.83,9.75 26.83,22.25 16,28.5 5.17,22.25 5.17,9.75"/></clipPath>
+            </defs>
+            <polygon class="lo-edge" points="16,1 28.99,8.5 28.99,23.5 16,31 3.01,23.5 3.01,8.5"/>
+            <polygon class="lo-face" points="16,3.5 26.83,9.75 26.83,22.25 16,28.5 5.17,22.25 5.17,9.75"/>
+            <rect class="lo-facet" x="3.5" y="3.5" width="25" height="11.25" clip-path="url(#lo-clip)"/>
+            <polygon class="lo-inner" points="16,6.5 24.23,11.25 24.23,20.75 16,25.5 7.77,20.75 7.77,11.25"/>
+            <path class="lo-mark" d="M13.12 11.88H18.88V20.12L16 17.81L13.12 20.12Z"/>
+          </svg></span>
           <span class="brand-txt"><b>leftoff</b><span>Local memory</span></span>
         </a>
         <button class="menu-btn" id="menu" type="button" aria-expanded="false" aria-controls="side-body">Menu</button>
