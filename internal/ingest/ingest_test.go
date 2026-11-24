@@ -4,9 +4,12 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
@@ -113,5 +116,33 @@ func TestIngestDropsPrivateFolders(t *testing.T) {
 	}
 	if got := count(t, s); got != 0 {
 		t.Fatalf("%d notes from a private folder", got)
+	}
+}
+
+func TestEnrichWaitsForTheReply(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	before := `{"type":"user.message","data":{"content":"go"}}` + "\n"
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The tool writes the reply a moment after its hook ran.
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		f.WriteString(`{"type":"assistant.message","data":{"content":"Moved the cache into its own package."}}` + "\n")
+		f.Close()
+	}()
+	e := event.Event{Tool: copilot.Tool, Kind: event.AssistantMessage, At: time.Now(), Transcript: path, TranscriptSize: int64(len(before))}
+	enrich(&e, time.Now())
+	if e.Text != "Moved the cache into its own package." {
+		t.Fatalf("reply: %q", e.Text)
+	}
+
+	// A replayed old event reads what is there and never waits.
+	old := event.Event{Tool: copilot.Tool, Kind: event.AssistantMessage, At: time.Now().Add(-time.Hour), Transcript: path, TranscriptSize: 1 << 30}
+	start := time.Now()
+	enrich(&old, time.Now())
+	if time.Since(start) > ReplyWait/2 {
+		t.Fatalf("old event waited %v", time.Since(start))
 	}
 }

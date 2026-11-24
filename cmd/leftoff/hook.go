@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter"
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/client"
 	"github.com/arminmacx/leftoff-mem/internal/current"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
@@ -27,6 +29,12 @@ const (
 	MaxHookLogBytes = 1 << 20
 )
 
+// adapters are the AI tools leftoff captures, by tool ID.
+var adapters = map[string]adapter.Adapter{
+	claudecode.Tool: claudecode.Adapter{},
+	copilot.Tool:    copilot.Adapter{},
+}
+
 // hookCommand handles "leftoff hook <tool> <event>". It never fails the AI
 // tool: problems are written to <data>/logs/hook.log and the exit code is 0.
 func hookCommand(dir string, args []string) error {
@@ -40,23 +48,23 @@ func runHook(dir string, args []string) error {
 	if len(args) != 2 {
 		return fmt.Errorf("usage: leftoff hook <tool> <event>")
 	}
-	if args[0] != claudecode.Tool {
+	ad, ok := adapters[args[0]]
+	if !ok {
 		return fmt.Errorf("unknown tool %q", args[0])
 	}
 	ctx := context.Background()
-	in, err := claudecode.ReadInput(os.Stdin)
+	call, err := ad.Read(args[1], os.Stdin, os.Getenv, time.Now())
 	if err != nil {
 		return err
 	}
-	in.HookEventName = args[1] // trust our own registration over the payload
-	events := in.Events(os.Getenv("CLAUDE_PROJECT_DIR"), time.Now())
+	events := call.Events
 	prefs, err := settings.Load(dir)
 	if err != nil {
 		// The private-folder list can't be read, so nothing is recorded
 		// until the settings file is fixed (the dashboard can save over it).
 		return fmt.Errorf("settings unreadable, nothing recorded: %w", err)
 	}
-	if len(events) > 0 && (prefs.IsIgnored(events[0].Project) || prefs.IsIgnored(in.Cwd)) {
+	if len(events) > 0 && (prefs.IsIgnored(events[0].Project) || prefs.IsIgnored(call.Cwd)) {
 		return nil // the user chose not to record this folder
 	}
 
@@ -69,17 +77,14 @@ func runHook(dir string, args []string) error {
 	}
 
 	addr := helper.Addr()
-	switch args[1] {
-	case "SessionStart", "UserPromptSubmit":
-		if len(events) > 0 {
-			// Lets the MCP server tell this session from the previous one.
-			if err := current.Set(dir, claudecode.Tool, store.NormalizeProject(events[0].Project), in.SessionID); err != nil {
-				logHookError(dir, args, err)
-			}
+	if (call.Start || call.Prompt) && len(events) > 0 {
+		// Lets the MCP server tell this session from the previous one.
+		if err := current.Set(dir, ad.ID(), store.NormalizeProject(events[0].Project), call.Session); err != nil {
+			logHookError(dir, args, err)
 		}
 	}
-	switch args[1] {
-	case "SessionStart":
+	switch {
+	case call.Start:
 		if len(events) == 0 {
 			return nil
 		}
@@ -88,27 +93,31 @@ func runHook(dir string, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, ResumeWait)
 		defer cancel()
-		card, err := client.New(addr, ResumeWait).Resume(ctx, events[0].Project, claudecode.Tool, in.ResumeExclude())
+		card, err := client.New(addr, ResumeWait).Resume(ctx, events[0].Project, ad.ID(), call.ResumeExclude)
 		if err != nil {
 			return err
 		}
-		// Plain stdout of a SessionStart hook goes into the model's context.
-		fmt.Print(card)
-		return nil
-	case "Stop":
+		out, err := ad.StartOutput(card)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(out)
+		return err
+	case call.TurnEnd:
 		if err := helper.Ensure(ctx, dir, addr, 0); err != nil {
 			return err
 		}
-		text := privacy.Clean(in.LastAssistantMessage)
+		text := privacy.Clean(call.Reply)
 		if prefs.HideSavedLine || !summary.Worthy(text, 0) {
 			return nil
 		}
 		if title := summary.Title(text); title != "" {
-			line, err := claudecode.SavedLine(title)
+			out, err := ad.SavedOutput(title)
 			if err != nil {
 				return err
 			}
-			fmt.Println(string(line))
+			_, err = os.Stdout.Write(out)
+			return err
 		}
 		return nil
 	default:

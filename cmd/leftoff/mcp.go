@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/client"
 	"github.com/arminmacx/leftoff-mem/internal/current"
 	"github.com/arminmacx/leftoff-mem/internal/helper"
@@ -87,7 +88,11 @@ func mcpCommand(dir string, args []string) error {
 	if *tool == "" {
 		return errors.New("mcp needs -tool, e.g. -tool claude-code")
 	}
+	// The same project rule as the tool's hooks.
 	project := os.Getenv("CLAUDE_PROJECT_DIR")
+	if *tool == copilot.Tool {
+		project = os.Getenv("COPILOT_PROJECT_DIR")
+	}
 	if project == "" {
 		wd, err := os.Getwd()
 		if err != nil {

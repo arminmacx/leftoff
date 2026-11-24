@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 )
 
 // Hook timeouts written into Claude Code's settings, in seconds (its unit).
@@ -47,8 +48,11 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
 	noMCP := fs.Bool("no-mcp", false, "only add hooks; don't register the MCP server")
+	if len(args) > 0 && args[0] == copilot.Tool {
+		return connectCopilot(dir, explicitDir, args[1:])
+	}
 	if len(args) == 0 || args[0] != claudecode.Tool {
-		return errors.New("usage: leftoff connect claude-code [-settings file] [-no-mcp]")
+		return errors.New("usage: leftoff connect claude-code [-settings file] [-no-mcp]\n       leftoff connect copilot-cli [-hooks-dir dir] [-no-mcp]")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -129,8 +133,11 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 func disconnectCommand(args []string) error {
 	fs := flag.NewFlagSet("disconnect", flag.ContinueOnError)
 	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
+	if len(args) > 0 && args[0] == copilot.Tool {
+		return disconnectCopilot(args[1:])
+	}
 	if len(args) == 0 || args[0] != claudecode.Tool {
-		return errors.New("usage: leftoff disconnect claude-code [-settings file]")
+		return errors.New("usage: leftoff disconnect claude-code [-settings file]\n       leftoff disconnect copilot-cli [-hooks-dir dir]")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err

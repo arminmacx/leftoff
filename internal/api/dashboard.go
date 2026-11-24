@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/filedesc"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
 	"github.com/arminmacx/leftoff-mem/internal/settings"
@@ -209,9 +210,17 @@ func (srv *Server) tools(w http.ResponseWriter, r *http.Request) {
 		srv.fail(w, r, err)
 		return
 	}
+	hooksDir, err := copilot.HooksDir()
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"tools": []toolStatus{{
 		ID: claudecode.Tool, Name: "Claude Code", Connected: claudecode.Connected(path), Where: path,
 		Connect: "leftoff connect " + claudecode.Tool,
+	}, {
+		ID: copilot.Tool, Name: "GitHub Copilot CLI", Connected: copilot.Connected(hooksDir), Where: hooksDir,
+		Connect: "leftoff connect " + copilot.Tool,
 	}}})
 }
 

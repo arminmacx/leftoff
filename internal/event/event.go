@@ -44,6 +44,13 @@ type Event struct {
 	// commands, which file_edit events don't see.
 	Changed []ChangedFile `json:"changed,omitempty"`
 
+	// Transcript is the tool's session log, set on an assistant_message
+	// whose hook carried no reply text. The helper reads the reply from it
+	// when ingesting, because the tool may not have written the reply yet
+	// when the hook runs. TranscriptSize is the log's size at that moment.
+	Transcript     string `json:"transcript,omitempty"`
+	TranscriptSize int64  `json:"transcript_size,omitempty"`
+
 	// Deps lists dependencies added to package manifests that are
 	// uncommitted at the end of a turn.
 	Deps []Dependency `json:"deps,omitempty"`

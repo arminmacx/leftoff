@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 	"github.com/arminmacx/leftoff-mem/internal/privacy"
 )
@@ -221,4 +222,43 @@ const (
 // Claude Code shows "systemMessage" to the user, not to the model.
 func SavedLine(title string) ([]byte, error) {
 	return json.Marshal(map[string]string{"systemMessage": ansiGreen + savedMark + savedLabel + " · saved: " + title + ansiReset})
+}
+
+// Adapter is the Claude Code adapter for the hook command.
+type Adapter struct{}
+
+// ID implements adapter.Adapter.
+func (Adapter) ID() string { return Tool }
+
+// Read implements adapter.Adapter. The project is CLAUDE_PROJECT_DIR when
+// set, else the hook's cwd.
+func (Adapter) Read(hookEvent string, stdin io.Reader, getenv func(string) string, now time.Time) (adapter.Call, error) {
+	in, err := ReadInput(stdin)
+	if err != nil {
+		return adapter.Call{}, err
+	}
+	in.HookEventName = hookEvent // trust our own registration over the payload
+	return adapter.Call{
+		Events:        in.Events(getenv("CLAUDE_PROJECT_DIR"), now),
+		Session:       in.SessionID,
+		Cwd:           in.Cwd,
+		Start:         hookEvent == "SessionStart",
+		ResumeExclude: in.ResumeExclude(),
+		Prompt:        hookEvent == "UserPromptSubmit",
+		TurnEnd:       hookEvent == "Stop",
+		Reply:         in.LastAssistantMessage,
+	}, nil
+}
+
+// StartOutput implements adapter.Adapter: plain stdout of a SessionStart
+// hook goes into the model's context.
+func (Adapter) StartOutput(card string) ([]byte, error) { return []byte(card), nil }
+
+// SavedOutput implements adapter.Adapter.
+func (Adapter) SavedOutput(title string) ([]byte, error) {
+	line, err := SavedLine(title)
+	if err != nil {
+		return nil, err
+	}
+	return append(line, '\n'), nil
 }

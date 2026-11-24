@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff-mem/internal/deps"
 	"github.com/arminmacx/leftoff-mem/internal/event"
 	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
@@ -119,9 +121,41 @@ func (in *Ingester) Run(ctx context.Context) {
 	}
 }
 
-// enrich adds git facts to a fresh end-of-turn event. This runs in the
-// helper, never in the hook, so the AI tool doesn't wait for git.
+// replyReaders read an agent's reply from a tool's session log, for tools
+// whose end-of-turn hook carries no reply text.
+var replyReaders = map[string]func(path string, size int64) string{
+	copilot.Tool: copilot.ReplyText,
+}
+
+// ReplyWait: when a turn ended moments ago, the helper waits up to this long
+// after the hook for the tool to write the reply to its session log (the
+// log grows past the size the hook saw) before reading it.
+const ReplyWait = 2 * time.Second
+
+// replyPoll is how often the session log's size is checked while waiting.
+const replyPoll = 25 * time.Millisecond
+
+// waitForGrowth returns once the file at path is larger than size, can't be
+// read, or until has passed. Old events (a replay) never wait.
+func waitForGrowth(path string, size int64, until time.Time) {
+	for time.Now().Before(until) {
+		if info, err := os.Stat(path); err != nil || info.Size() > size {
+			return
+		}
+		time.Sleep(replyPoll)
+	}
+}
+
+// enrich adds git facts to a fresh end-of-turn event, and the reply text
+// when the hook could only point at the tool's session log. This runs in
+// the helper, never in the hook, so the AI tool doesn't wait.
 func enrich(e *event.Event, now time.Time) {
+	if e.Kind == event.AssistantMessage && e.Text == "" && e.Transcript != "" {
+		if read := replyReaders[e.Tool]; read != nil {
+			waitForGrowth(e.Transcript, e.TranscriptSize, e.At.Add(ReplyWait))
+			e.Text = read(e.Transcript, e.TranscriptSize)
+		}
+	}
 	if e.Kind != event.AssistantMessage || e.Changed != nil || now.Sub(e.At) > EnrichMaxAge {
 		return
 	}
