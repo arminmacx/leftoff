@@ -32,6 +32,7 @@ type Server struct {
 	started time.Time
 	drain   func(context.Context) error // ingests waiting events before reads; may be nil
 	ui      fs.FS                       // the dashboard; may be nil
+	remote  *serverState                // set in server mode (SPEC.md §3a)
 }
 
 // New returns a server for s. drain, if set, runs before reads so they see
@@ -75,6 +76,10 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/meaning", srv.meaningStatus)
 	mux.HandleFunc("POST /api/v1/meaning/retry", srv.meaningRetry)
 	uiRoutes(mux, srv.ui)
+	if srv.remote != nil {
+		srv.serverRoutes(mux)
+		return securityHeaders(srv.serverGuard(mux))
+	}
 	return securityHeaders(localOnly(mux))
 }
 
@@ -87,22 +92,31 @@ func localOnly(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "requests must be addressed to localhost")
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" {
-			u, err := url.Parse(origin)
-			if err != nil || u.Host != r.Host {
-				writeError(w, http.StatusForbidden, "cross-site requests are not allowed")
-				return
-			}
-		}
-		if r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut {
-			ct := r.Header.Get("Content-Type")
-			if ct != "application/json" && !strings.HasPrefix(ct, "application/json;") {
-				writeError(w, http.StatusUnsupportedMediaType, "send JSON with Content-Type: application/json")
-				return
-			}
+		if !sameOriginJSON(w, r) {
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameOriginJSON refuses cross-site browser requests and writes that aren't
+// JSON (plain form posts), in both modes.
+func sameOriginJSON(w http.ResponseWriter, r *http.Request) bool {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host != r.Host {
+			writeError(w, http.StatusForbidden, "cross-site requests are not allowed")
+			return false
+		}
+	}
+	if r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut {
+		ct := r.Header.Get("Content-Type")
+		if ct != "application/json" && !strings.HasPrefix(ct, "application/json;") {
+			writeError(w, http.StatusUnsupportedMediaType, "send JSON with Content-Type: application/json")
+			return false
+		}
+	}
+	return true
 }
 
 func isLoopbackHost(hostport string) bool {
@@ -149,7 +163,11 @@ func (srv *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	return decodeLimit(w, r, v, MaxBodyBytes)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())

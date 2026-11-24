@@ -165,6 +165,40 @@ CREATE TRIGGER note_vectors_on_delete AFTER DELETE ON notes BEGIN
 	DELETE FROM note_vectors WHERE note_id = old.id;
 END;
 `,
+	// 7: server mode (SPEC.md §3a): the admin's password and recovery code
+	// (empty until the server is claimed), browser sessions and device
+	// keys. Secrets are stored only as hashes. Sessions are short-lived
+	// and left out of the change counter; logins and devices are not.
+	`
+ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN recovery_hash TEXT NOT NULL DEFAULT '';
+CREATE TRIGGER users_seq AFTER UPDATE ON users BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+
+CREATE TABLE web_sessions (
+	token_hash TEXT    PRIMARY KEY,
+	user_id    INTEGER NOT NULL REFERENCES users(id),
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE devices (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id      INTEGER NOT NULL REFERENCES users(id),
+	name         TEXT    NOT NULL,
+	key_hash     TEXT    NOT NULL UNIQUE,
+	created_at   INTEGER NOT NULL,
+	last_seen_at INTEGER,
+	revoked_at   INTEGER
+);
+CREATE TRIGGER devices_seq_insert AFTER INSERT ON devices BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+CREATE TRIGGER devices_seq_revoke AFTER UPDATE OF revoked_at, name ON devices BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+`,
 }
 
 // SchemaVersion is the version this build writes.

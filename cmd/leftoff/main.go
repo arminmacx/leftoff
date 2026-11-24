@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -22,11 +24,21 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/paths"
 	"github.com/arminmacx/leftoff-mem/internal/spool"
 	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff-mem/internal/tlscert"
 	"github.com/arminmacx/leftoff-mem/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// ServerAddr is where -server listens unless -addr says otherwise: every
+// interface, on its own port, so a server and the local helper (47474) can
+// run on the same computer.
+const ServerAddr = ":47475"
+
+// ServerDirName is the server's data folder inside the default data folder,
+// used when no folder is given, so it never shares the helper's database.
+const ServerDirName = "server"
 
 // HTTP timeouts for the local service.
 const (
@@ -41,6 +53,8 @@ const usage = `leftoff — memory for AI coding tools
 
 Usage:
   leftoff serve [-addr host:port]     run the local memory service (started automatically by hooks)
+  leftoff serve -server [-addr :port] run the LAN server (HTTPS, admin login, device keys; port 47475)
+  leftoff server reset-admin          on the server machine: new admin password and recovery code
   leftoff connect claude-code         add leftoff's hooks and MCP server to Claude Code
   leftoff disconnect claude-code      remove them again
   leftoff connect copilot-cli         add leftoff's hooks and MCP server to GitHub Copilot CLI
@@ -97,9 +111,14 @@ func run(args []string, logger *slog.Logger) error {
 
 	switch rest[0] {
 	case "serve":
-		return serve(dir, rest[1:], logger)
+		return serve(dir, *dataDir != "" || os.Getenv(paths.EnvDataDir) != "", rest[1:], logger)
 	case "db":
 		return dbCommand(dir, rest[1:], logger)
+	case "server":
+		if *dataDir == "" && os.Getenv(paths.EnvDataDir) == "" {
+			dir = filepath.Join(dir, ServerDirName) // where `serve -server` keeps its data by default
+		}
+		return serverCommand(dir, rest[1:])
 	case "meaning":
 		return meaningCommand(dir, rest[1:])
 	case "hook":
@@ -126,9 +145,10 @@ func run(args []string, logger *slog.Logger) error {
 	}
 }
 
-func serve(dir string, args []string, logger *slog.Logger) error {
+func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("addr", helper.Addr(), "listen address (loopback only)")
+	addr := fs.String("addr", helper.Addr(), "listen address (loopback only, except with -server)")
+	serverMode := fs.Bool("server", false, "run as the LAN server: HTTPS, admin login and device keys (SPEC.md §3a)")
 	logFile := fs.String("log-file", "", "append logs to this file instead of stderr")
 	quietIfRunning := fs.Bool("quiet-if-running", false, "exit without error if leftoff already runs (used when hooks start it)")
 	if err := fs.Parse(args); err != nil {
@@ -142,12 +162,20 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 		defer f.Close()
 		logger = slog.New(slog.NewTextHandler(f, nil))
 	}
+	addrSet := false
+	fs.Visit(func(f *flag.Flag) { addrSet = addrSet || f.Name == "addr" })
+	if *serverMode && !addrSet {
+		*addr = ServerAddr
+	}
+	if *serverMode && !explicitDir {
+		dir = filepath.Join(dir, ServerDirName)
+	}
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
 		return fmt.Errorf("bad -addr: %w", err)
 	}
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		return errors.New("the local service only listens on loopback addresses; LAN access comes with server mode")
+	if ip := net.ParseIP(host); !*serverMode && host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return errors.New("the local service only listens on loopback addresses; use -server for LAN access")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -170,21 +198,42 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 			"restored_from", rec.RestoredFrom, "damaged_files_kept_in", rec.QuarantinedTo)
 	}
 
-	sp, err := spool.Open(dir)
-	if err != nil {
-		return err
+	var workers sync.WaitGroup
+	var drain func(context.Context) error
+	if !*serverMode {
+		// The server has no spool of its own: helpers send their batches.
+		sp, err := spool.Open(dir)
+		if err != nil {
+			return err
+		}
+		// Ingested batches are kept as long as the oldest snapshot, plus a day.
+		keepDone := time.Duration(store.DefaultBackupPolicy.KeepDays+1) * 24 * time.Hour
+		ingester := ingest.New(s, sp, logger, keepDone)
+		if err := ingester.Startup(ctx); err != nil {
+			logger.Error("spool startup", "err", err)
+		}
+		drain = ingester.Drain
+		workers.Add(1)
+		go func() { defer workers.Done(); ingester.Run(ctx) }()
 	}
-	// Ingested batches are kept as long as the oldest snapshot, plus a day.
-	keepDone := time.Duration(store.DefaultBackupPolicy.KeepDays+1) * 24 * time.Hour
-	ingester := ingest.New(s, sp, logger, keepDone)
-	if err := ingester.Startup(ctx); err != nil {
-		logger.Error("spool startup", "err", err)
+	var tlsConfig *tls.Config
+	var fingerprint string
+	if *serverMode {
+		cert, created, err := tlscert.LoadOrCreate(dir)
+		if err != nil {
+			stop()
+			workers.Wait()
+			return err
+		}
+		fingerprint = tlscert.Fingerprint(cert.Certificate[0])
+		if created {
+			logger.Info("made the server's certificate", "folder", filepath.Join(dir, tlscert.Dir))
+		}
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	}
 
-	var workers sync.WaitGroup
-	workers.Add(3)
+	workers.Add(2)
 	go func() { defer workers.Done(); s.RunBackups(ctx) }()
-	go func() { defer workers.Done(); ingester.Run(ctx) }()
 	go func() { defer workers.Done(); meaning.Run(ctx, s, logger) }()
 
 	ln, err := net.Listen("tcp", *addr)
@@ -193,8 +242,13 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 		workers.Wait()
 		return err
 	}
+	apiServer := api.New(s, logger, version, drain, web.Files)
+	if *serverMode {
+		apiServer.WithServerMode(fingerprint)
+		ln = tls.NewListener(ln, tlsConfig)
+	}
 	httpServer := &http.Server{
-		Handler:           api.New(s, logger, version, ingester.Drain, web.Files).Handler(),
+		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,
@@ -202,7 +256,14 @@ func serve(dir string, args []string, logger *slog.Logger) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.Serve(ln) }()
-	logger.Info("leftoff is running", "url", "http://"+ln.Addr().String(), "data", dir, "version", version)
+	if *serverMode {
+		logger.Info("leftoff server is running", "url", "https://"+ln.Addr().String(), "fingerprint", fingerprint, "data", dir, "version", version)
+		if claimed, err := s.Claimed(ctx); err == nil && !claimed {
+			logger.Info("not set up yet: open https://<this machine's address>:" + portOf(ln.Addr().String()) + " in a browser and follow the steps")
+		}
+	} else {
+		logger.Info("leftoff is running", "url", "http://"+ln.Addr().String(), "data", dir, "version", version)
+	}
 
 	select {
 	case <-ctx.Done():
@@ -301,4 +362,12 @@ func dbCommand(dir string, args []string, logger *slog.Logger) error {
 	default:
 		return fmt.Errorf("unknown db subcommand %q", args[0])
 	}
+}
+
+func portOf(addr string) string {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	return port
 }
