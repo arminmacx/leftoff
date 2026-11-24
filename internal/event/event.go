@@ -17,6 +17,7 @@ const (
 	FileRead         = "file_read"
 	FileEdit         = "file_edit"
 	TaskUpdate       = "task_update"
+	UserAnswer       = "user_answer" // the user's answer to a question the agent asked
 )
 
 // Event is one thing that happened in an AI tool session.
@@ -38,6 +39,12 @@ type Event struct {
 	TaskSubject string `json:"task_subject,omitempty"`
 	TaskStatus  string `json:"task_status,omitempty"`
 	Reason      string `json:"reason,omitempty"` // why a session started or ended
+
+	// Question and Header, on a user_answer, are the question asked and its
+	// short label; Text is the answer. AnswerKey tells answers apart.
+	Question  string `json:"question,omitempty"`
+	Header    string `json:"header,omitempty"`
+	AnswerKey string `json:"answer_key,omitempty"`
 
 	// Changed lists uncommitted files and their modification times, taken
 	// when the agent finished a turn. It catches edits made through shell

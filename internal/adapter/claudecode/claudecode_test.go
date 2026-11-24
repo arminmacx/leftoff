@@ -17,9 +17,22 @@ var recorded = map[string]string{
 	"BashFail":         `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"ls nonexistent-dir","description":"x"},"error":"Exit code 2\nls: cannot access 'nonexistent-dir': No such file or directory","is_interrupt":false}`,
 	"TaskCreate":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"TaskCreate","tool_input":{"subject":"Create hello.txt","description":"d"},"tool_response":{"task":{"id":"1","subject":"Create hello.txt","description":"d"}}}`,
 	"TaskUpdate":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"TaskUpdate","tool_input":{"taskId":"1","status":"completed"},"tool_response":{"success":true,"taskId":"1"}}`,
-	"ToolSearch":       `{"session_id":"401d","cwd":"/w/p","hook_event_name":"PostToolUse","tool_name":"ToolSearch","tool_input":{"query":"x"},"tool_response":{}}`,
-	"Stop":             `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"I created hello.txt with hi. Done."}`,
-	"SessionEnd":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"SessionEnd","reason":"other"}`,
+	// Shape of a real AskUserQuestion result (transcript of 2026-11-24): a
+	// picked option, a typed answer with a note, and an unanswered question.
+	"Ask": `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_use_id":"toolu_1",` +
+		`"tool_input":{"questions":[{"question":"Commit it?","header":"Logo","options":[{"label":"Approve","description":"d"}],"multiSelect":false},{"question":"Where does Docker run?","header":"Docker","options":[{"label":"Here","description":"d"}],"multiSelect":false},{"question":"Unanswered?","header":"Skip","options":[],"multiSelect":false}]},` +
+		`"tool_response":{"questions":[{"question":"Commit it?","header":"Logo","options":[{"label":"Approve","description":"d"}],"multiSelect":false},{"question":"Where does Docker run?","header":"Docker","options":[{"label":"Here","description":"d"}],"multiSelect":false},{"question":"Unanswered?","header":"Skip","options":[],"multiSelect":false}],` +
+		`"answers":{"Commit it?":"Approve","Where does Docker run?":"on my other machine in the lan"},"annotations":{"Where does Docker run?":{"notes":"I can give you ssh access"}}}}`,
+	// A hook answered it: the answers are only in the input.
+	"AskByHook": `{"session_id":"401d","cwd":"/w/p","hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_use_id":"toolu_2","tool_input":{"questions":[{"question":"Which framework?","header":"Framework","options":[{"label":"React","description":"c"}],"multiSelect":false}],"answers":{"Which framework?":"React"}},"tool_response":"ok"}`,
+	// Odd shapes: a list answer, a note that isn't text, a repeated
+	// question, and no tool_use_id.
+	"AskOdd": `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"PostToolUse","tool_name":"AskUserQuestion",` +
+		`"tool_input":{"questions":[]},"tool_response":{"questions":[{"question":"Which?","header":"Pick","multiSelect":true},{"question":"Which?","header":"Again"},{"question":"Go?","header":"Go"}],` +
+		`"answers":{"Which?":["A","B"],"Go?":"Yes"},"annotations":{"Which?":{"notes":5}}}}`,
+	"ToolSearch": `{"session_id":"401d","cwd":"/w/p","hook_event_name":"PostToolUse","tool_name":"ToolSearch","tool_input":{"query":"x"},"tool_response":{}}`,
+	"Stop":       `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"I created hello.txt with hi. Done."}`,
+	"SessionEnd": `{"session_id":"401d","cwd":"/w/p","prompt_id":"016","hook_event_name":"SessionEnd","reason":"other"}`,
 }
 
 func parse(t *testing.T, name, projectDir string) []event.Event {
@@ -66,6 +79,24 @@ func TestRecordedPayloads(t *testing.T) {
 	}
 	if e := one("SessionEnd"); e.Kind != event.SessionEnd || e.Reason != "other" {
 		t.Errorf("SessionEnd %+v", e)
+	}
+	ask := parse(t, "Ask", "")
+	if len(ask) != 2 || ask[0].Kind != event.UserAnswer || ask[0].Header != "Logo" || ask[0].Question != "Commit it?" ||
+		ask[0].Text != "Approve" || ask[0].AnswerKey != "toolu_1:0" || ask[0].Turn != "016" {
+		t.Errorf("Ask %+v", ask)
+	} else if ask[1].Text != "on my other machine in the lan\nNote: I can give you ssh access" || ask[1].AnswerKey != "toolu_1:1" {
+		t.Errorf("Ask typed answer %+v", ask[1])
+	}
+	if evs := parse(t, "AskByHook", ""); len(evs) != 1 || evs[0].Text != "React" || evs[0].Header != "Framework" {
+		t.Errorf("AskByHook %+v", evs)
+	}
+	odd := parse(t, "AskOdd", "")
+	if len(odd) != 2 || odd[0].Text != "A, B" || odd[0].Header != "Pick" || odd[1].Text != "Yes" || odd[0].AnswerKey == "" || odd[0].AnswerKey == odd[1].AnswerKey {
+		t.Errorf("AskOdd %+v", odd)
+	}
+	in, _ := ReadInput(strings.NewReader(recorded["AskOdd"]))
+	if later := in.Events("", time.Unix(99, 0)); later[0].AnswerKey != odd[0].AnswerKey {
+		t.Errorf("key without tool_use_id changes with time: %q vs %q", later[0].AnswerKey, odd[0].AnswerKey)
 	}
 	if evs := parse(t, "ToolSearch", ""); len(evs) != 0 {
 		t.Errorf("unrelated tool produced events: %+v", evs)

@@ -3,6 +3,8 @@
 package claudecode
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +31,7 @@ const (
 	MaxMessageRunes = 4000
 	MaxErrorRunes   = 1500 // kept from the end, where errors are
 	MaxCommandRunes = 500
+	MaxHeaderRunes  = 60 // a question's short label
 	MaxPathBytes    = adapter.MaxPathBytes
 )
 
@@ -46,6 +49,7 @@ type Input struct {
 	ToolName             string          `json:"tool_name"`
 	ToolInput            json.RawMessage `json:"tool_input"`
 	ToolResponse         json.RawMessage `json:"tool_response"`
+	ToolUseID            string          `json:"tool_use_id"`
 	Error                string          `json:"error"`
 }
 
@@ -172,10 +176,92 @@ func (in Input) toolEvents(base event.Event, ok bool) []event.Event {
 		}
 		e.Kind, e.TaskID, e.TaskStatus = event.TaskUpdate, ti.TaskID, ti.Status
 		e.TaskSubject = privacy.Truncate(privacy.Clean(ti.Subject), MaxPromptRunes)
+	case "AskUserQuestion":
+		if !ok {
+			return nil
+		}
+		return in.answerEvents(e)
 	default:
 		return nil
 	}
 	return []event.Event{e}
+}
+
+// questionsResult is AskUserQuestion's input and result: the questions,
+// the answers by question text, and notes the user added to an answer.
+// Each part is decoded on its own, so one odd field never loses the rest.
+type questionsResult struct {
+	Questions   json.RawMessage            `json:"questions"`
+	Answers     map[string]json.RawMessage `json:"answers"`
+	Annotations map[string]json.RawMessage `json:"annotations"`
+}
+
+type question struct {
+	Question string `json:"question"`
+	Header   string `json:"header"`
+}
+
+// answerText reads an answer given as text or as a list of choices.
+func answerText(raw json.RawMessage) string {
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return strings.TrimSpace(one)
+	}
+	var many []string
+	if json.Unmarshal(raw, &many) == nil {
+		return strings.TrimSpace(strings.Join(many, ", "))
+	}
+	return ""
+}
+
+// answerEvents gives one user_answer per answered question.
+func (in Input) answerEvents(base event.Event) []event.Event {
+	var r questionsResult
+	if json.Unmarshal(in.ToolResponse, &r) != nil || len(r.Answers) == 0 {
+		// A hook may have answered it: the answers are then in the input.
+		r = questionsResult{}
+		if json.Unmarshal(in.ToolInput, &r) != nil {
+			return nil
+		}
+	}
+	var qs []json.RawMessage
+	_ = json.Unmarshal(r.Questions, &qs)
+	seen := map[string]bool{}
+	var out []event.Event
+	for i, raw := range qs {
+		var q question
+		if json.Unmarshal(raw, &q) != nil || seen[q.Question] {
+			continue // answers are keyed by question text, so a repeat can't be told apart
+		}
+		seen[q.Question] = true
+		answer := answerText(r.Answers[q.Question])
+		if answer == "" {
+			continue
+		}
+		e := base
+		e.Kind = event.UserAnswer
+		e.Question = privacy.Truncate(privacy.Clean(q.Question), MaxPromptRunes)
+		e.Header = privacy.Truncate(privacy.Clean(q.Header), MaxHeaderRunes)
+		e.Text = privacy.Truncate(privacy.Clean(answer), MaxPromptRunes)
+		var ann struct {
+			Notes string `json:"notes"`
+		}
+		if json.Unmarshal(r.Annotations[q.Question], &ann) == nil {
+			if note := strings.TrimSpace(ann.Notes); note != "" {
+				e.Text += "\nNote: " + privacy.Truncate(privacy.Clean(note), MaxPromptRunes)
+			}
+		}
+		if in.ToolUseID != "" {
+			e.AnswerKey = fmt.Sprintf("%s:%d", in.ToolUseID, i)
+		} else {
+			// No call ID: the same answer to the same question in the same
+			// turn always gets the same key.
+			sum := sha256.Sum256([]byte(in.SessionID + "\x00" + in.PromptID + "\x00" + q.Question + "\x00" + answer))
+			e.AnswerKey = hex.EncodeToString(sum[:8])
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // ResumeExclude is the session the start-of-session card must not treat as

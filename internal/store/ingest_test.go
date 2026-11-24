@@ -519,3 +519,49 @@ func TestLocalFileLinkEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswerBecomesDecision(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	answer := func(key, header, q, text string) event.Event {
+		return b.e(event.UserAnswer, func(e *event.Event) {
+			e.Turn, e.AnswerKey, e.Header, e.Question, e.Text = "t1", key, header, q, text
+		})
+	}
+	evs := []event.Event{
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "set up the server"; e.Turn = "t1" }),
+		answer("toolu_1:0", "Docker", "Where does Docker run?", "on my other machine in the lan\nNote: I can give you ssh access"),
+		answer("toolu_1:1", "", "Commit it?", "Approve"),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/compose.yaml"; e.Turn = "t1" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Wrote the compose file for the server."; e.Turn = "t1" }),
+	}
+	r := ingest(t, s, "b1", evs...)
+	if len(r.Notes) != 3 {
+		t.Fatalf("want 2 decisions + 1 turn note, got %v", r.Notes)
+	}
+	n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0])
+	if n.Type != "decision" || n.Title != "Docker: on my other machine in the lan" || n.Source != "rule:answer" ||
+		n.Body != "Asked: Where does Docker run?\nAnswer: on my other machine in the lan\nNote: I can give you ssh access" {
+		t.Fatalf("decision %+v", n)
+	}
+	if n, _ := s.GetNote(ctx, LocalUserID, r.Notes[1]); n.Title != "Approve" {
+		t.Fatalf("no header: %+v", n)
+	}
+	if n, _ := s.GetNote(ctx, LocalUserID, r.Notes[2]); n.Type != "change" {
+		t.Fatalf("turn note suppressed or wrong: %+v", n)
+	}
+	// The same answer arriving again (another batch) makes no second note.
+	if r := ingest(t, s, "b2", answer("toolu_1:0", "Docker", "Where does Docker run?", "on my other machine in the lan")); len(r.Notes) != 0 {
+		t.Fatalf("duplicate decision: %v", r.Notes)
+	}
+	var row string
+	s.db.QueryRow(`SELECT text FROM events WHERE kind = ? ORDER BY id LIMIT 1`, event.UserAnswer).Scan(&row)
+	if !strings.HasPrefix(row, "Asked: Where does Docker run?\nAnswer: on my other") {
+		t.Fatalf("event row lost its question: %q", row)
+	}
+	if res, _ := s.Search(ctx, LocalUserID, SearchQuery{Text: "docker"}); len(res) != 1 {
+		t.Fatalf("search docker: %d results", len(res))
+	}
+}

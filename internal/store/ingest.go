@@ -155,9 +155,13 @@ func (in *ingestTx) apply(e event.Event) (ok bool, notes []int64, err error) {
 	if e.Kind == event.ToolCall && e.OK != nil && !*e.OK {
 		sig = ErrorSignature(e.Text)
 	}
+	text := e.Text
+	if e.Kind == event.UserAnswer {
+		text = "Asked: " + e.Question + "\nAnswer: " + e.Text // the row keeps its question
+	}
 	res, err := in.tx.ExecContext(in.ctx, `
 INSERT INTO events (session_id, kind, at, turn, text, path, command, tool_name, ok, sig) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ref.id, e.Kind, at, e.Turn, e.Text, e.Path, e.Command, e.ToolName, okVal, sig)
+		ref.id, e.Kind, at, e.Turn, text, e.Path, e.Command, e.ToolName, okVal, sig)
 	if err != nil {
 		return false, nil, err
 	}
@@ -205,6 +209,12 @@ ON CONFLICT (session_id, task_id) DO UPDATE SET
 			var ids []int64
 			ids, err = in.commitNotes(ref, e, eventID, at)
 			notes = append(notes, ids...)
+		}
+	case event.UserAnswer:
+		var id int64
+		id, err = in.answerNote(ref, e, at)
+		if id != 0 {
+			notes = append(notes, id)
 		}
 	case event.ToolCall:
 		var id int64
@@ -487,6 +497,29 @@ func ErrorSignature(text string) string {
 	line = sigHex.ReplaceAllString(line, "<hex>")
 	line = sigNumber.ReplaceAllString(line, "#")
 	return privacy.Truncate(strings.Join(strings.Fields(line), " "), maxSignatureRunes)
+}
+
+// answerNote is rule "answer": the user's answer to a question the agent
+// asked is a decision (SPEC.md §5.3b).
+func (in *ingestTx) answerNote(ref sessionRef, e event.Event, at int64) (int64, error) {
+	if strings.TrimSpace(e.Text) == "" || e.Question == "" || e.AnswerKey == "" {
+		return 0, nil
+	}
+	key := "answer:" + e.AnswerKey
+	if exists, err := in.ruleNoteExists(ref, key); err != nil || exists {
+		return 0, err
+	}
+	answer, _, _ := strings.Cut(e.Text, "\n")
+	title := answer
+	if e.Header != "" {
+		title = e.Header + ": " + answer
+	}
+	return in.addNote(ref, NewNote{
+		Tool: ref.tool, Session: ref.session, Type: "decision",
+		Title:  summary.Shorten(title, MaxTitleRunes),
+		Body:   privacy.Truncate("Asked: "+e.Question+"\nAnswer: "+e.Text, MaxBodyRunes),
+		Source: sourceRuleTag + "answer", RuleKey: key,
+	}, at)
 }
 
 func (in *ingestTx) ruleNoteExists(ref sessionRef, key string) (bool, error) {
