@@ -80,6 +80,10 @@ func (srv *Server) Handler() http.Handler {
 		srv.serverRoutes(mux)
 		return securityHeaders(srv.serverGuard(mux))
 	}
+	// The dashboard asks which mode it's in; locally there's nothing more to say.
+	mux.HandleFunc("GET /api/v1/server", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"mode": "local"})
+	})
 	return securityHeaders(localOnly(mux))
 }
 

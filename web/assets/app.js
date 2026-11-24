@@ -13,6 +13,7 @@ const TOAST_MS = 2600;
 const TOAST_ERROR_MS = 6000;
 const ACTIVITY_SHOWN = 5;       // newest notes in the overview's activity panel
 const RECENT_MS = 86400000;     // a project active within this time gets a green dot
+const SERVER_POLL_MS = 3000;    // server mode: how often the set-up page and a shown pairing code check for the new device
 
 // ---------- DOM builder ----------
 function h(tag, props, ...kids) {
@@ -58,6 +59,10 @@ const ICONS = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".6"/><circle cx="4.5" cy="12" r=".6"/><circle cx="4.5" cy="18" r=".6"/>',
   shield: '<path d="M12 3.5 5 6v5.5c0 4.2 3 7.4 7 9 4-1.6 7-4.8 7-9V6z"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M4 4l16 16M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.8M6.6 7.4A16.5 16.5 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9 9 0 0 0 4.3-1.1M10 10.1a3 3 0 0 0 4 4.2"/>',
+  device: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19h19"/>',
+  key: '<circle cx="8" cy="14" r="4"/><path d="M11 11.2 19.5 3M16 6.5l2.5 2.5M14 8.5l2 2"/>',
   plug: '<path d="M9 3.5v4M15 3.5v4M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0z"/><path d="M12 16v4.5"/>',
   line: '<path d="M4 7h16M4 12h10M4 17h6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -140,9 +145,243 @@ async function api(path, opts = {}) {
   const res = await fetch("/api/v1" + path, init);
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) {
+    // The session ended (signed out elsewhere, expired, password changed):
+    // reload, so no page still loading can draw over the sign-in form.
+    if (res.status === 401 && server?.signed_in) { server.signed_in = false; location.reload(); }
+    const err = new Error(data.error || res.statusText);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
+
+// ---------- server mode ----------
+// server is null in local mode; in server mode it is GET /api/v1/server:
+// whether the server is set up, whether this browser is signed in, and
+// (before set-up) the pairing code.
+let server;
+async function loadServer() {
+  const res = await fetch("/api/v1/server");
+  const info = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(info.error || res.statusText);
+  server = info.mode === "server" ? info : null;
+  $("#brand-sub").textContent = server ? "Server" : "Local memory";
+  $("#mode-pill").textContent = server ? "Server" : "Local";
+}
+const groups = (s, n) => s.match(new RegExp(`.{1,${n}}`, "g")).join(" ");
+// countdown shows the time left until iso in el, every second while el is on the page.
+function countdown(el, iso, text) {
+  const tick = () => {
+    if (!el.isConnected) return clearInterval(timer);
+    const s = Math.max(0, Math.round((new Date(iso) - Date.now()) / 1000));
+    el.textContent = text(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`, s);
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+}
+// every runs fn every ms while el is on the page.
+function every(el, ms, fn) {
+  const timer = setInterval(() => { if (!el.isConnected) clearInterval(timer); else fn(); }, ms);
+}
+function codeBox(code, label) {
+  return h("div", { class: "code-wrap" },
+    h("code", { class: "code-box", "aria-label": label }, code),
+    h("button", { class: "btn", type: "button", onclick: () => copyText(code, "Code") }, icon("copy"), "Copy the code"));
+}
+// passwordField is a labelled password input with a show/hide button and
+// its own error line; autocomplete lets password managers fill it.
+function passwordField(id, label, autocomplete, hint) {
+  const input = h("input", { class: "input", id, type: "password", autocomplete, required: true, "aria-describedby": `${id}-err${hint ? ` ${id}-hint` : ""}` });
+  const toggle = h("button", { class: "icon-btn pw-toggle", type: "button", "aria-label": "Show the password", "aria-pressed": "false" }, icon("eye"));
+  toggle.addEventListener("click", () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(show));
+    toggle.setAttribute("aria-label", show ? "Hide the password" : "Show the password");
+    toggle.replaceChildren(icon(show ? "eyeoff" : "eye"));
+  });
+  const err = h("span", { class: "err", id: `${id}-err`, role: "alert" });
+  return { input, err, el: h("div", { class: "field" }, h("label", { for: id }, label),
+    h("div", { class: "pw" }, input, toggle), hint ? h("span", { class: "hint", id: `${id}-hint` }, hint) : null, err) };
+}
+const NEW_PASSWORD_HINT = "At least 15 characters. A few ordinary words in a row work well.";
+function gateCard(...kids) {
+  // The sidebar (hidden here) owns the logo's gradient IDs: the copy gets its own.
+  const mark = $(".brand-mark").cloneNode(true);
+  mark.innerHTML = mark.innerHTML.replace(/(id="|url\(#)lo-(face|clip)/g, "$1gate-$2");
+  return h("div", { class: "gate-wrap" },
+    h("div", { class: "gate-brand" }, mark, h("span", { class: "gate-name" }, h("b", {}, "leftoff"), h("span", {}, "server"))),
+    h("section", { class: "panel auth" }, h("div", { class: "panel-body" }, kids)));
+}
+
+// setupView: nobody has claimed the server yet. Its first device does,
+// with the code shown here (SPEC.md §3a).
+function setupView() {
+  setTitle("Set up this server");
+  const box = h("div");
+  const left = h("p", { class: "status", role: "status" });
+  const draw = () => {
+    box.replaceChildren(codeBox(server.pairing_code, "Pairing code"));
+    countdown(left, server.expires_at, (t, s) => s ? `Works once. A new code appears here in ${t}.` : "Getting a new code…");
+  };
+  const card = gateCard(
+    h("h2", { class: "auth-title" }, "Set up this server"),
+    h("p", { class: "lead" }, "Nobody has set it up yet. Connect your first computer with this code; it becomes the first device and gets the admin login."),
+    h("ol", { class: "steps" },
+      h("li", {}, "Copy the pairing code."),
+      h("li", {}, "On a computer with your AI tools, run the leftoff installer, choose ", h("b", {}, "Server"), " and paste the code."),
+      h("li", {}, "The installer shows the admin password and a recovery code. Keep both, then sign in here.")),
+    box, left,
+    h("p", { class: "fp" }, "Server fingerprint ", h("code", {}, groups(server.fingerprint, 4))),
+    h("p", { class: "status" }, "The installer checks this fingerprint. If someone else sets the server up first, your installer tells you."));
+  main.replaceChildren(card);
+  draw();
+  every(card, SERVER_POLL_MS, async () => {
+    try {
+      const next = await (await fetch("/api/v1/server")).json();
+      if (next.claimed) { server = next; toast("The server is set up. Sign in with the password the installer showed."); render(); }
+      else if (next.pairing_code !== server.pairing_code) { server = next; draw(); }
+    } catch (_) { /* try again next time */ }
+  });
+}
+
+// signInView: the admin login, and the recovery code for a lost password.
+function signInView() {
+  setTitle("Sign in");
+  const user = h("input", { class: "input", id: "user", value: "admin", autocomplete: "username", autocapitalize: "none", spellcheck: "false", required: true });
+  const pw = passwordField("password", "Password", "current-password");
+  const submit = h("button", { class: "btn primary wide", type: "submit" }, "Sign in");
+  const form = h("form", { class: "auth-form", novalidate: true },
+    h("div", { class: "field" }, h("label", { for: "user" }, "User name"), user), pw.el, submit);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!pw.input.value) { pw.err.textContent = "Enter the password."; pw.input.focus(); return; }
+    pw.err.textContent = "";
+    submit.disabled = true; submit.textContent = "Signing in…";
+    try {
+      await api("/login", { method: "POST", body: { user: user.value, password: pw.input.value } });
+      server.signed_in = true;
+      render();
+    } catch (ex) {
+      pw.err.textContent = ex.status === 401 ? "That user name and password don't match." : ex.message;
+      pw.input.select();
+      submit.disabled = false; submit.textContent = "Sign in";
+    }
+  });
+  const card = gateCard(
+    h("h2", { class: "auth-title" }, "Sign in"),
+    h("p", { class: "lead" }, "leftoff server at ", h("bdi", {}, location.host)),
+    form,
+    h("button", { class: "link-btn", type: "button", onclick: () => recoverView() }, "Forgot the password?"));
+  main.replaceChildren(card);
+  pw.input.focus();
+}
+
+function recoverView() {
+  setTitle("Reset the password");
+  const code = h("input", { class: "input mono", id: "recovery", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", required: true, "aria-describedby": "recovery-err" });
+  const codeErr = h("span", { class: "err", id: "recovery-err", role: "alert" });
+  const pw = passwordField("new-password", "New password", "new-password", NEW_PASSWORD_HINT);
+  const submit = h("button", { class: "btn primary wide", type: "submit" }, "Set the new password");
+  const form = h("form", { class: "auth-form", novalidate: true },
+    h("div", { class: "field" }, h("label", { for: "recovery" }, "Recovery code"), code, codeErr), pw.el, submit);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    codeErr.textContent = pw.err.textContent = "";
+    if (!code.value.trim()) { codeErr.textContent = "Enter the recovery code."; code.focus(); return; }
+    submit.disabled = true;
+    try {
+      const r = await api("/recover", { method: "POST", body: { recovery_code: code.value, new_password: pw.input.value } });
+      server.signed_in = true;
+      main.replaceChildren(gateCard(
+        h("h2", { class: "auth-title" }, "Password changed"),
+        h("p", { class: "lead" }, "You're signed in. The old recovery code no longer works; this is the new one. Keep it somewhere safe."),
+        codeBox(r.recovery_code, "New recovery code"),
+        h("button", { class: "btn primary wide", type: "button", onclick: () => render() }, "I've saved it, continue")));
+    } catch (ex) {
+      if (ex.status === 400) { pw.err.textContent = ex.message; pw.input.focus(); }
+      else { codeErr.textContent = ex.status === 401 ? "That recovery code isn't right." : ex.message; code.focus(); }
+      submit.disabled = false;
+    }
+  });
+  main.replaceChildren(gateCard(
+    h("h2", { class: "auth-title" }, "Reset the password"),
+    h("p", { class: "lead" }, "Use the recovery code the installer showed when the server was set up. Lost it too? Run ", h("code", {}, "leftoff server reset-admin"), " on the server machine, inside its Docker container."),
+    form,
+    h("button", { class: "link-btn", type: "button", onclick: () => signInView() }, "Back to sign in")));
+  code.focus();
+}
+
+// accountSetting and devicesSetting are Settings sections in server mode.
+function accountSetting(setting) {
+  const current = passwordField("current-password", "Current password", "current-password");
+  const next = passwordField("next-password", "New password", "new-password", NEW_PASSWORD_HINT);
+  const save = h("button", { class: "btn", type: "submit" }, "Change the password");
+  const signOut = h("button", { class: "btn quiet", type: "button" }, "Sign out");
+  const form = h("form", { class: "auth-form", novalidate: true }, current.el, next.el, h("div", { class: "hstack" }, save, signOut));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    current.err.textContent = next.err.textContent = "";
+    save.disabled = true;
+    try {
+      await api("/password", { method: "POST", body: { current: current.input.value, new: next.input.value } });
+      current.input.value = next.input.value = "";
+      toast("Password changed. Other browsers were signed out.");
+    } catch (ex) {
+      if (ex.status === 400) next.err.textContent = ex.message;
+      else current.err.textContent = ex.status === 403 ? "The current password isn't right." : ex.message;
+    }
+    save.disabled = false;
+  });
+  signOut.addEventListener("click", async () => {
+    try { await api("/logout", { method: "POST", body: {} }); server.signed_in = false; render(); }
+    catch (ex) { toast(ex.message, true); }
+  });
+  return setting("key", "Your login", "Signed in as admin. Changing the password signs out every other browser.", form);
+}
+
+function devicesSetting(setting, list) {
+  let devices = list;
+  const rows = h("div", { class: "grid", style: "gap: 8px" });
+  const pairing = h("div", { class: "pairing", hidden: true });
+  const add = h("button", { class: "btn", type: "button" }, icon("plus"), "Add a device");
+  const draw = () => rows.replaceChildren(...(devices.length ? devices.map((d) => h("div", { class: "tool-row" },
+    h("div", {}, h("span", { class: "name" }, d.name),
+      h("span", { class: "where" }, `paired ${ago(d.created_at)} · ${d.last_seen_at ? "last seen " + ago(d.last_seen_at) : "never connected"}`)),
+    h("button", { class: "btn quiet danger", type: "button", onclick: () => remove(d) }, "Remove")))
+    : [h("p", { class: "status" }, "No devices. Add one to connect a computer.")]));
+  async function remove(d) {
+    if (!(await confirmDialog(`Remove ${d.name}?`, "It stops sending and reading memory at once. Its notes stay. To use it again, pair it with a new code.", "Remove device"))) return;
+    try { await api("/devices/" + d.id, { method: "DELETE" }); devices = devices.filter((x) => x.id !== d.id); draw(); toast(`${d.name} was removed`); }
+    catch (ex) { toast(ex.message, true); }
+  }
+  add.addEventListener("click", async () => {
+    add.disabled = true;
+    try {
+      const p = await api("/devices/pairing", { method: "POST", body: {} });
+      const left = h("p", { class: "status", role: "status" });
+      const known = new Set(devices.map((d) => d.id));
+      pairing.replaceChildren(
+        h("p", {}, "Paste this code into the leftoff installer on the new computer (choose ", h("b", {}, "Server"), ")."),
+        codeBox(p.pairing_code, "Pairing code"), left,
+        h("button", { class: "btn quiet", type: "button", onclick: () => { pairing.hidden = true; pairing.replaceChildren(); add.disabled = false; } }, "Done"));
+      pairing.hidden = false;
+      countdown(left, p.expires_at, (t, s) => s ? `Works once, for ${t}.` : "This code has expired. Make a new one.");
+      every(left, SERVER_POLL_MS, async () => {
+        const fresh = (await api("/devices").catch(() => null))?.devices;
+        const added = fresh?.find((d) => !known.has(d.id));
+        if (!added) return;
+        devices = fresh; draw();
+        pairing.hidden = true; pairing.replaceChildren(); add.disabled = false;
+        toast(`${added.name} is paired`);
+      });
+    } catch (ex) { toast(ex.message, true); add.disabled = false; }
+  });
+  draw();
+  return setting("device", "Devices", "Computers that send their notes here and read their memory back", rows, pairing, h("div", { class: "hstack" }, add));
+}
+
 
 // ---------- feedback ----------
 function toast(msg, bad) {
@@ -661,7 +900,8 @@ async function noteView(id) {
 }
 
 async function settingsView() {
-  let [prefs, snaps, { tools }, health, meaning] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health"), api("/meaning").catch(() => null), loadProjects().catch(() => null)]);
+  let [prefs, snaps, { tools }, health, meaning, devices] = await Promise.all([api("/settings"), api("/snapshots"), api("/tools"), api("/health"), api("/meaning").catch(() => null),
+    server ? api("/devices") : null, loadProjects().catch(() => null)]);
   drawRail();
   setTitle("Settings");
   const warning = prefs.warning; delete prefs.warning;
@@ -763,11 +1003,13 @@ async function settingsView() {
   main.replaceChildren(h("div", { class: "page" },
     warning ? h("div", { class: "notice" }, icon("alert"), h("p", {}, warning)) : null,
     h("div", { class: "grid two-even" },
-      setting("plug", "Connected tools", "Tools that record here and read their memory back",
+      server ? devicesSetting(setting, devices.devices) : null,
+      server ? accountSetting(setting) : null,
+      server ? null : setting("plug", "Connected tools", "Tools that record here and read their memory back",
         tools.map((t) => h("div", { class: "tool-row" },
           h("div", {}, h("span", { class: "name" }, t.name), h("span", { class: "where" }, t.connected ? t.where : "Not connected. Run " + t.connect)),
           t.connected ? h("span", { class: "pill ok" }, "Connected") : h("button", { class: "btn", type: "button", onclick: () => copyText(t.connect, "Command") }, "Copy the command")))),
-      setting("line", "After each task", "A short green line in Claude Code saying what was saved",
+      server ? null : setting("line", "After each task", "A short green line in Claude Code saying what was saved",
         h("div", { class: "hstack" }, lineSw, h("span", { id: "line-label" }, "Show the saved line"))),
       setting("search", "Search by meaning", "Also finds notes that say the same thing in other words; weak matches are never shown",
         h("div", { class: "hstack" }, meaningSw, h("span", { id: "meaning-label" }, "Search by meaning")), meaningState, retryBtn),
@@ -799,6 +1041,16 @@ async function render() {
   $("#side").classList.remove("open");
   $("#menu").setAttribute("aria-expanded", "false");
   main.replaceChildren(loading());
+  try {
+    if (server === undefined) await loadServer();
+  } catch (e) { main.replaceChildren(problem(e)); return; }
+  const gate = server && (!server.claimed || !server.signed_in);
+  document.body.classList.toggle("gate", !!gate);
+  if (gate) {
+    if (server.claimed) signInView(); else setupView();
+    main.focus({ preventScroll: true });
+    return;
+  }
   projectsCache = null; // counts, the sidebar and the running badge stay current
   drawLive();
   try {

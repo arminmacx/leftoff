@@ -568,7 +568,8 @@ func (srv *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := srv.checkPassword(r.Context(), hash, in.Current); err != nil {
 		if errors.Is(err, auth.ErrMismatch) {
-			writeError(w, http.StatusUnauthorized, "the current password isn't right")
+			// 403, not 401: the session is fine, only this check failed.
+			writeError(w, http.StatusForbidden, "the current password isn't right")
 			return
 		}
 		srv.fail(w, r, err)

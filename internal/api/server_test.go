@@ -183,6 +183,9 @@ func TestServerModeFlow(t *testing.T) {
 
 	// Password change keeps this session, ends the others.
 	other := sessionCookie(t, do(t, h, "POST", "/api/v1/login", `{"user":"admin","password":"`+claimed.Admin.Password+`"}`, from("10.0.0.3")))
+	if w := do(t, h, "POST", "/api/v1/password", `{"current":"wrong current password","new":"a much longer pass phrase"}`, withCookie(cookie)); w.Code != 403 {
+		t.Fatalf("wrong current password: %d (must not be 401, which means signed out)", w.Code)
+	}
 	if w := do(t, h, "POST", "/api/v1/password", `{"current":"`+claimed.Admin.Password+`","new":"short"}`, withCookie(cookie)); w.Code != 400 {
 		t.Fatalf("short password: %d", w.Code)
 	}

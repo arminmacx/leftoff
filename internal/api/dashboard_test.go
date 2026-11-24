@@ -115,6 +115,13 @@ func TestProjectsDetailAndSharing(t *testing.T) {
 	}
 }
 
+func TestLocalModeSaysSo(t *testing.T) {
+	h, _ := newDashboard(t)
+	if w := do(t, h, "GET", "/api/v1/server", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"mode":"local"`) {
+		t.Fatalf("local /server: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestDeleteProject(t *testing.T) {
 	h, s := newDashboard(t)
 	seed(t, s)
