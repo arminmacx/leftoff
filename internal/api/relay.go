@@ -71,11 +71,9 @@ func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop fun
 	// copy is shown, marked, when the server can't be reached.
 	mux.HandleFunc("GET /api/v1/resume", func(w http.ResponseWriter, r *http.Request) {
 		project, tool := r.URL.Query().Get("project"), r.URL.Query().Get("tool")
-		if !src.Offline() {
-			if err := src.DrainForRead(r.Context()); err != nil {
-				logger.Warn("sending waiting events before a read", "err", err)
-			}
-		}
+		// No sending first: the card describes earlier sessions, and the
+		// events just captured (this session's start) don't change it, so
+		// the whole time goes to reaching the server.
 		if !src.Offline() {
 			status, body, err := rc.Get(r.Context(), "/api/v1/resume?"+r.URL.RawQuery)
 			if err == nil && status < http.StatusInternalServerError {

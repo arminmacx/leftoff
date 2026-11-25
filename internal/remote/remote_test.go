@@ -123,11 +123,11 @@ func TestPairSendAndRelay(t *testing.T) {
 	if st, body := get("/api/v1/health"); st != 200 || !strings.Contains(body, `"mode":"device"`) {
 		t.Fatalf("health: %d %s", st, body)
 	}
-	if st, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); st != 200 || !strings.Contains(body, "Moved the cache") || src.drained == 0 {
-		t.Fatalf("resume via relay: %d %s (drained %d)", st, body, src.drained)
+	if st, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); st != 200 || !strings.Contains(body, "Moved the cache") || src.drained != 0 {
+		t.Fatalf("resume via relay (sends nothing first): %d %s (drained %d)", st, body, src.drained)
 	}
-	if st, body := get("/api/v1/search?q=cache"); st != 200 || !strings.Contains(body, "Moved the cache") {
-		t.Fatalf("search via relay: %d %s", st, body)
+	if st, body := get("/api/v1/search?q=cache"); st != 200 || !strings.Contains(body, "Moved the cache") || src.drained == 0 {
+		t.Fatalf("search via relay (sends waiting events first): %d %s", st, body)
 	}
 	// Saving honours this computer's private folders before anything leaves it.
 	settings.Save(dir, settings.Settings{Ignored: []string{"/w/secret"}})

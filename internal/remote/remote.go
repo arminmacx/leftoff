@@ -32,8 +32,15 @@ const FileName = "server.json"
 
 // Limits for talking to the server (a LAN: connecting takes milliseconds).
 const (
-	DialTimeout           = time.Second      // connecting; short, so an unreachable server never holds up a hook for long
-	HandshakeTimeout      = time.Second      // TLS handshake (milliseconds on a LAN)
+	// Connecting and the TLS handshake. Short, so a dead server doesn't hold
+	// up a hook for long, but a program's first connection on Windows can
+	// take more than a second (the firewall checks it): 1 s made the owner's
+	// first pairing and first session time out (2026-11-25).
+	DialTimeout      = 3 * time.Second
+	HandshakeTimeout = 3 * time.Second
+	// PairTimeout is the connect and handshake limit while pairing, when the
+	// user waits anyway.
+	PairTimeout           = 10 * time.Second
 	ResponseHeaderTimeout = 10 * time.Second // forwarded reads: a server that accepts but doesn't answer
 	RequestTimeout        = 30 * time.Second // whole request (sending a batch)
 	IdleConnTimeout       = 90 * time.Second // kept-alive connections are closed after this much silence
@@ -100,11 +107,15 @@ func Remove(dataDir string) error {
 // transport pins the server's certificate and never uses a proxy: the
 // server is on the LAN.
 func transport(fingerprint string) *http.Transport {
+	return transportWith(fingerprint, DialTimeout, HandshakeTimeout)
+}
+
+func transportWith(fingerprint string, dial, handshake time.Duration) *http.Transport {
 	return &http.Transport{
 		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: DialTimeout}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: dial}).DialContext,
 		TLSClientConfig:       tlscert.Pinned(fingerprint),
-		TLSHandshakeTimeout:   HandshakeTimeout,
+		TLSHandshakeTimeout:   handshake,
 		ResponseHeaderTimeout: ResponseHeaderTimeout,
 		MaxIdleConnsPerHost:   MaxIdleConns,
 		IdleConnTimeout:       IdleConnTimeout,
@@ -321,7 +332,7 @@ func Pair(ctx context.Context, code pairing.Code, device string) (cfg Config, ad
 	if err != nil {
 		return Config{}, nil, err
 	}
-	c := &Client{base: u, http: &http.Client{Transport: transport(code.Fingerprint), Timeout: RequestTimeout}}
+	c := &Client{base: u, http: &http.Client{Transport: transportWith(code.Fingerprint, PairTimeout, PairTimeout), Timeout: RequestTimeout}}
 	var out struct {
 		DeviceKey string `json:"device_key"`
 		DeviceID  int64  `json:"device_id"`

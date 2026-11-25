@@ -36,7 +36,7 @@
 
 You work with Claude Code, Codex or another AI tool. You stop for the day. Tomorrow you open a new session and it remembers nothing: you explain the task again, it reads the same files again, and yesterday's decisions are gone.
 
-With leftoff, the new session starts with a short note about where you stopped. For example:
+With leftoff, the AI gets a short note about where you stopped, right as the new session starts. You don't see the note in your chat; the AI reads it before your first message. It looks like this:
 
 ```text
 leftoff memory · billing-api · last session 2 h ago
@@ -46,7 +46,7 @@ Open tasks: Switch the invoice list to the new cache
 Edited: internal/cache/cache.go, internal/cache/redis.go, internal/api/handlers.go
 ```
 
-That's usually 150 to 400 tokens, so it costs almost nothing. If the AI needs more, it can search everything leftoff has kept about the project.
+That's usually 150 to 400 tokens, so it costs almost nothing. If the AI needs more, it can search everything leftoff has kept about the project. To check, ask the AI "where did we leave off?" at the start of a session, or open the project in the dashboard: **What the next session is told** shows the exact text.
 
 leftoff writes these notes itself from what happens in your sessions: what you asked, what changed, which tests failed and then passed, the commits, and your answers to the AI's questions. No AI model is involved in that, so there's nothing to pay and no account to make. It's free and open source, and your memory stays on your computer.
 
@@ -73,7 +73,7 @@ Prefer to download it yourself? Every build is on the [releases page](https://gi
 - where your memory should live: on this computer (the usual choice), or on a leftoff server that several computers share
 - which of your AI tools to connect (it lists the ones it found)
 
-**3. Work as usual.** Start a session in a connected tool and work. The next session in that project starts with leftoff's note.
+**3. Work as usual.** Start a session in a connected tool and work. When that session has finished, the next one in the same project gets leftoff's note.
 
 ## Open the dashboard
 
@@ -204,9 +204,9 @@ leftoff never sends anything to anyone: no tracking, no account, no update check
 ## When something goes wrong
 
 <details>
-<summary>The new session doesn't get a note</summary>
+<summary>The AI doesn't seem to know where we left off</summary>
 
-leftoff needs one finished session in that project first. If you had one, open the dashboard (`leftoff ui`). If it doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
+The note goes to the AI, not to your screen, so ask it "where did we leave off?". leftoff needs one finished session in that project first. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
 </details>
 
 <details>
