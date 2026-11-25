@@ -75,6 +75,8 @@ if [ "${LEFTOFF_SKIP_SETUP:-}" = 1 ]; then
 fi
 # Run piped from curl, this script's input is the download; the questions
 # need the terminal.
+# leftoff is already in its chosen folder: the installer must not copy it again.
+export LEFTOFF_INSTALL_RELAUNCHED=1
 if (exec </dev/tty) 2>/dev/null; then
   "$bin_dir/leftoff" install </dev/tty
 else

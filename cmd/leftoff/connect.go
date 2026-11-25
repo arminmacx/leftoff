@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -40,7 +41,13 @@ func quoteArg(s string) string {
 
 // psQuote quotes s for PowerShell: single quotes are literal there, and a
 // quote inside is doubled.
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// PowerShell also ends a single-quoted string at the curly quotes ‘ ’ ‚ ‛.
+func psQuote(s string) string {
+	for _, q := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b"} {
+		s = strings.ReplaceAll(s, q, q+q)
+	}
+	return "'" + s + "'"
+}
 
 func executable() (string, error) {
 	exe, err := os.Executable()
@@ -100,23 +107,20 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 			timeout = sessionStartTimeoutSec
 		}
 		groups := withoutOurHooks(hooks[ev])
-		// Exec form: the program and its arguments, no shell, so paths
-		// with spaces or backslashes work everywhere (on Windows a hook
-		// would otherwise run in Git Bash or PowerShell). Verified with
-		// Claude Code 2.1.332 (SPEC.md §5.3b).
-		args := []any{}
-		if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
-			args = append(args, "-data-dir", dir)
+		handler := map[string]any{"type": "command", "command": prefix + hookMarker + ev, "timeout": timeout}
+		if runtime.GOOS == "windows" {
+			// Windows runs a shell-form hook in Git Bash, or PowerShell
+			// without it, where a bash-quoted path breaks. The exec form
+			// (program and arguments, no shell) avoids that; verified with
+			// Claude Code 2.1.332. Elsewhere the shell form, which every
+			// version runs, stays (SPEC.md §5.3b).
+			args := []any{}
+			if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
+				args = append(args, "-data-dir", dir)
+			}
+			handler = map[string]any{"type": "command", "command": exe, "args": append(args, "hook", claudecode.Tool, ev), "timeout": timeout}
 		}
-		args = append(args, "hook", claudecode.Tool, ev)
-		groups = append(groups, map[string]any{
-			"hooks": []any{map[string]any{
-				"type":    "command",
-				"command": exe,
-				"args":    args,
-				"timeout": timeout,
-			}},
-		})
+		groups = append(groups, map[string]any{"hooks": []any{handler}})
 		hooks[ev] = groups
 	}
 	settings["hooks"] = hooks

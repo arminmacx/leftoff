@@ -162,7 +162,9 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 		in: bufio.NewReader(os.Stdin), out: os.Stdout, goos: runtime.GOOS, yes: *yes, interact: stdinIsTerminal(),
 		dir: dir, explicitDir: explicitDir, lookPath: exec.LookPath, run: runCaptured, runLive: runAttached, docker: []string{"docker"},
 	}
-	fmt.Fprintln(ins.out, "leftoff keeps a memory for your AI coding tools, so a new session starts where the last one stopped.")
+	if os.Getenv(envRelaunched) == "" {
+		fmt.Fprintln(ins.out, "leftoff keeps a memory for your AI coding tools, so a new session starts where the last one stopped.")
+	}
 
 	// Run from a download folder? Copy leftoff to its permanent place
 	// first and continue from there, so the tools' hooks point at a file
@@ -232,8 +234,6 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 	return nil
 }
 
-// stdinIsTerminal reports whether a person can answer questions; a file
-// check isn't enough (/dev/null is a character device too).
 // envRelaunched marks an installer started again from leftoff's permanent place.
 const envRelaunched = "LEFTOFF_INSTALL_RELAUNCHED"
 
@@ -286,12 +286,19 @@ func (ins *installer) settle() (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if onPath(here) || sameDir(here, dir) {
-		return exe, false, nil
-	}
 	name := "leftoff"
 	if ins.goos == "windows" {
 		name = "leftoff.exe"
+	}
+	// Already where it belongs: in a PATH folder (also through a link,
+	// as package managers install it), or in leftoff's own folder.
+	if found, err := exec.LookPath(name); err == nil {
+		if real, err := filepath.EvalSymlinks(found); err == nil && sameDir(real, exe) {
+			return exe, false, nil
+		}
+	}
+	if onPath(here) || sameDir(here, dir) {
+		return exe, false, nil
 	}
 	dest := filepath.Join(dir, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -334,6 +341,8 @@ func (ins *installer) addToPath(dir string) {
 	fmt.Fprintf(ins.out, "Added %s to your PATH; new terminals will find leftoff.\n", dir)
 }
 
+// stdinIsTerminal reports whether a person can answer questions; a file
+// check isn't enough (/dev/null is a character device too).
 func stdinIsTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 func runCaptured(name string, args ...string) (string, error) {

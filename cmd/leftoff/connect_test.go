@@ -50,8 +50,13 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 			if isOurHandler(hm, hookMarker) {
 				ours++
 				args, _ := hm["args"].([]any)
-				if cmd, _ := hm["command"].(string); strings.Contains(cmd, " ") || len(args) < 3 || args[len(args)-1] != "Stop" || args[len(args)-3] != "hook" {
-					t.Fatalf("not the exec form: %v", hm)
+				cmd, _ := hm["command"].(string)
+				if runtime.GOOS == "windows" { // exec form: program + arguments
+					if len(args) < 3 || args[len(args)-1] != "Stop" || args[len(args)-3] != "hook" {
+						t.Fatalf("not the exec form: %v", hm)
+					}
+				} else if !strings.HasSuffix(cmd, hookMarker+"Stop") || args != nil {
+					t.Fatalf("not the shell form: %v", hm)
 				}
 			}
 		}
@@ -230,5 +235,30 @@ func TestConnectCodexRelativeFileAndSharedGroup(t *testing.T) {
 	raw, _ = os.ReadFile(abs)
 	if codex.Connected(abs) || !strings.Contains(string(raw), "./mine.sh") {
 		t.Fatalf("after disconnect: %s", raw)
+	}
+}
+
+func TestPSQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\Users\a b\leftoff.exe`: `'C:\Users\a b\leftoff.exe'`,
+		"C:\\O'Brien":              "'C:\\O''Brien'",
+		"C:\\O\u2019Brien":         "'C:\\O\u2019\u2019Brien'",
+	} {
+		if got := psQuote(in); got != want {
+			t.Errorf("psQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestConnectedReadsOddSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	// Another tool's oddly shaped entries next to leftoff's exec-form hook.
+	os.WriteFile(path, []byte(`{"hooks": {
+	  "Notification": "not a list",
+	  "PreToolUse": [{"hooks": [{"type": "command", "command": "x", "args": ["--port", 8080]}]}],
+	  "Stop": [{"hooks": [{"type": "command", "command": "/opt/leftoff", "args": ["hook", "claude-code", "Stop"]}]}]
+	}}`), 0o600)
+	if !claudecode.Connected(path) {
+		t.Fatal("leftoff's hook not seen next to odd entries")
 	}
 }

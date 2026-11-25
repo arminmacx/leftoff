@@ -62,3 +62,17 @@ func TestMigrateNewInstallAndAlreadyMoved(t *testing.T) {
 		t.Fatal("old folder touched although the new one exists")
 	}
 }
+
+func TestSettledFollowsAMoveByAnotherLeftoff(t *testing.T) {
+	base := t.TempDir()
+	legacy, dir := filepath.Join(base, legacyAppDir), filepath.Join(base, appDir)
+	os.MkdirAll(dir, 0o700) // another leftoff already moved it
+	if got := settled(legacy, dir); got != dir {
+		t.Fatalf("got %s", got)
+	}
+	os.MkdirAll(legacy, 0o700) // still there: keep using it
+	os.RemoveAll(dir)
+	if got := settled(legacy, dir); got != legacy {
+		t.Fatalf("got %s", got)
+	}
+}

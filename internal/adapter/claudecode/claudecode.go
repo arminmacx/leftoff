@@ -297,20 +297,26 @@ func Connected(settingsPath string) bool {
 	if strings.Contains(string(data), HookMarker) {
 		return true // the older shell form
 	}
-	var s struct {
-		Hooks map[string][]struct {
-			Hooks []struct {
-				Args []string `json:"args"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
+	// Read loosely: other tools' hook entries may have any shape.
+	var s map[string]any
 	if json.Unmarshal(data, &s) != nil {
 		return false
 	}
-	for _, groups := range s.Hooks {
-		for _, g := range groups {
-			for _, h := range g.Hooks {
-				if strings.Contains(" "+strings.Join(h.Args, " ")+" ", HookMarker) {
+	events, _ := s["hooks"].(map[string]any)
+	for _, groups := range events {
+		list, _ := groups.([]any)
+		for _, g := range list {
+			gm, _ := g.(map[string]any)
+			handlers, _ := gm["hooks"].([]any)
+			for _, h := range handlers {
+				hm, _ := h.(map[string]any)
+				args, _ := hm["args"].([]any)
+				words := make([]string, 0, len(args))
+				for _, a := range args {
+					w, _ := a.(string)
+					words = append(words, w)
+				}
+				if strings.Contains(" "+strings.Join(words, " ")+" ", HookMarker) {
 					return true
 				}
 			}

@@ -60,6 +60,17 @@ func baseDir() (string, error) {
 // is safe: the new folder doesn't exist yet and no leftoff uses the old one
 // (its lock is free). Otherwise it returns the folder in use, so a running
 // leftoff keeps working and a later start moves it.
+// settled returns the folder to use after the move didn't happen here:
+// the new one if another leftoff moved it meanwhile, else the old one.
+func settled(legacy, dir string) string {
+	if _, err := os.Stat(dir); err == nil {
+		if _, err := os.Stat(legacy); os.IsNotExist(err) {
+			return dir
+		}
+	}
+	return legacy
+}
+
 func migrate(legacy, dir string) string {
 	if _, err := os.Stat(dir); err == nil {
 		return dir
@@ -70,7 +81,7 @@ func migrate(legacy, dir string) string {
 	lock := flock.New(filepath.Join(legacy, lockFile))
 	ok, err := lock.TryLock()
 	if err != nil || !ok {
-		return legacy // in use right now
+		return settled(legacy, dir) // in use right now, or another leftoff is moving it
 	}
 	if runtime.GOOS == "windows" {
 		// Windows can't rename a folder with a file open in it. Should a
@@ -81,7 +92,7 @@ func migrate(legacy, dir string) string {
 	err = os.Rename(legacy, dir)
 	lock.Unlock()
 	if err != nil {
-		return legacy // e.g. a file still open on Windows: keep using the old name
+		return settled(legacy, dir) // e.g. a file still open on Windows, or moved by another leftoff
 	}
 	// Programs started before the move (a memory-tool process of an open AI
 	// session) still use the old path; a link there keeps them on the same

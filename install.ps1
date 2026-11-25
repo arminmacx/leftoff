@@ -46,4 +46,6 @@ try {
 } finally {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
+# leftoff is already in its folder: the installer must not copy it again.
+$env:LEFTOFF_INSTALL_RELAUNCHED = '1'
 if ($env:LEFTOFF_SKIP_SETUP -ne '1') { & "$dest\leftoff.exe" install }
