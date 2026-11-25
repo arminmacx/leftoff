@@ -338,7 +338,11 @@ const (
 // SavedLine is the Stop hook's output: one short line shown to the user.
 // Claude Code shows "systemMessage" to the user, not to the model.
 func SavedLine(title string) ([]byte, error) {
-	return json.Marshal(map[string]string{"systemMessage": ansiGreen + savedMark + savedLabel + " · saved: " + title + ansiReset})
+	line := savedMark + savedLabel + " · saved: " + title
+	if inTerminal() {
+		line = ansiGreen + line + ansiReset
+	}
+	return json.Marshal(map[string]string{"systemMessage": line})
 }
 
 // Adapter is the Claude Code adapter for the hook command.
@@ -369,7 +373,23 @@ func (Adapter) Read(hookEvent string, stdin io.Reader, getenv func(string) strin
 
 // StartOutput implements adapter.Adapter: plain stdout of a SessionStart
 // hook goes into the model's context.
-func (Adapter) StartOutput(card string) ([]byte, error) { return []byte(card), nil }
+//
+// With show, the user also sees StartBanner ("systemMessage"); the card
+// then goes to Claude as "additionalContext". Both in one answer verified
+// with Claude Code 2.1.332.
+func (Adapter) StartOutput(card string, show bool) ([]byte, error) {
+	banner := ""
+	if show {
+		banner = StartBanner(card, inTerminal())
+	}
+	if banner == "" {
+		return []byte(card), nil
+	}
+	return json.Marshal(map[string]any{
+		"systemMessage":      banner,
+		"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": card},
+	})
+}
 
 // SavedOutput implements adapter.Adapter.
 func (Adapter) SavedOutput(title string) ([]byte, error) {

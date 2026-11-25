@@ -114,7 +114,7 @@ func TestTranscript(t *testing.T) {
 }
 
 func TestStartOutput(t *testing.T) {
-	out, _ := Adapter{}.StartOutput("card")
+	out, _ := Adapter{}.StartOutput("card", true)
 	if string(out) != `{"injectSteps":[{"systemMessage":{"systemMessage":"card"}}]}` {
 		t.Fatalf("start output: %s", out)
 	}

@@ -251,14 +251,36 @@ func ReplyAt(path string, size int64) string {
 var replyMarkers = [][]byte{[]byte(`"assistant.message"`), []byte(`"user.message"`)}
 
 // StartOutput implements adapter.Adapter: Copilot adds sessionStart's
-// "additionalContext" to the session.
-func (Adapter) StartOutput(card string) ([]byte, error) {
-	return json.Marshal(map[string]string{"additionalContext": card})
+// "additionalContext" to the session. With show, a progress line first
+// tells the user which session was picked up.
+func (Adapter) StartOutput(card string, show bool) ([]byte, error) {
+	out, err := json.Marshal(map[string]string{"additionalContext": card})
+	if err != nil || !show {
+		return out, err
+	}
+	if g, ok := adapter.CardGist(card); ok {
+		return append(progress(savedMark+"leftoff · "+g.Head), out...), nil
+	}
+	return out, nil
 }
 
-// SavedOutput implements adapter.Adapter. Copilot's agentStop output has no
-// field shown to the user, so nothing is printed.
-func (Adapter) SavedOutput(string) ([]byte, error) { return nil, nil }
+// SavedOutput implements adapter.Adapter: Copilot's hook outputs have no
+// field shown to the user, but a progress line is shown in its timeline.
+func (Adapter) SavedOutput(title string) ([]byte, error) {
+	return progress(savedMark + "leftoff · saved: " + title), nil
+}
+
+// savedMark starts leftoff's lines, as in Claude Code.
+const savedMark = "◆ "
+
+// progress is a Copilot CLI hook progress line: printed on its own line
+// before the hook's output, shown in the CLI's timeline, never given to
+// the model ("Command hooks can emit progress status lines", Copilot's
+// hooks reference).
+func progress(message string) []byte {
+	b, _ := json.Marshal(map[string]string{"type": "progress", "message": message})
+	return append(b, '\n')
+}
 
 // HookMarker identifies leftoff's own hook commands.
 const HookMarker = " hook " + Tool + " "

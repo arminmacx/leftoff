@@ -219,7 +219,7 @@ func outcome(text string) (ok *bool, output string, found bool) {
 
 // StartOutput implements adapter.Adapter: Codex adds SessionStart's
 // additionalContext as developer context.
-func (Adapter) StartOutput(card string) ([]byte, error) {
+func (Adapter) StartOutput(card string, _ bool) ([]byte, error) {
 	return json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName": "SessionStart", "additionalContext": card,
 	}})

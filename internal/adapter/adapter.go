@@ -33,8 +33,9 @@ type Adapter interface {
 	// registered the hook under; getenv reads the hook's environment.
 	Read(hookEvent string, stdin io.Reader, getenv func(string) string, now time.Time) (Call, error)
 	// StartOutput is what the hook prints so the tool adds card to the
-	// model's context at session start.
-	StartOutput(card string) ([]byte, error)
+	// model's context at session start. With show, tools that can also
+	// show the user a short gist of it (CardGist).
+	StartOutput(card string, show bool) ([]byte, error)
 	// SavedOutput is what the hook prints at the end of a turn to show the
 	// user that a note was saved under title. nil means the tool has no way
 	// to show it.

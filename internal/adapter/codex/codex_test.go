@@ -85,7 +85,7 @@ func TestCommandOutcomeFromRealRollout(t *testing.T) {
 }
 
 func TestStartOutput(t *testing.T) {
-	out, _ := Adapter{}.StartOutput("card")
+	out, _ := Adapter{}.StartOutput("card", true)
 	if string(out) != `{"hookSpecificOutput":{"additionalContext":"card","hookEventName":"SessionStart"}}` {
 		t.Fatalf("start output: %s", out)
 	}

@@ -177,11 +177,20 @@ func TestUnreadableTranscript(t *testing.T) {
 }
 
 func TestOutputs(t *testing.T) {
-	out, _ := Adapter{}.StartOutput("card text")
+	out, _ := Adapter{}.StartOutput("card text", true)
 	if string(out) != `{"additionalContext":"card text"}` {
-		t.Fatalf("start output: %s", out)
+		t.Fatalf("start output without an earlier session: %s", out)
 	}
-	if out, _ := (Adapter{}).SavedOutput("x"); out != nil {
+	card := "leftoff memory · app · last session 2 h ago\nStopped at: x"
+	out, _ = Adapter{}.StartOutput(card, true)
+	want := `{"message":"◆ leftoff · app · last session 2 h ago","type":"progress"}` + "\n" + `{"additionalContext":"leftoff memory · app · last session 2 h ago\nStopped at: x"}`
+	if string(out) != want {
+		t.Fatalf("start output:\n%s\nwant\n%s", out, want)
+	}
+	if out, _ := (Adapter{}).StartOutput(card, false); strings.Contains(string(out), "progress") {
+		t.Fatalf("hidden line still shown: %s", out)
+	}
+	if out, _ := (Adapter{}).SavedOutput("x"); string(out) != `{"message":"◆ leftoff · saved: x","type":"progress"}`+"\n" {
 		t.Fatalf("saved output: %s", out)
 	}
 }

@@ -194,6 +194,9 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 	if stopHelper() {
 		fmt.Fprintln(ins.out, "Stopped the running leftoff helper so this version takes its place.")
 	}
+	if exe, err := executable(); err == nil && ins.goos == "windows" {
+		removeOldCopies(filepath.Dir(exe))
+	}
 
 	m := *mode
 	if m == "" {
@@ -340,6 +343,18 @@ func moveAsideRunning(dir, name string) {
 	}
 	if dest := filepath.Join(dir, name); fileExists(dest) {
 		os.Rename(dest, filepath.Join(dir, fmt.Sprintf("%s.old-%d.exe", base, time.Now().UnixNano())))
+	}
+}
+
+// removeOldCopies deletes the copies moveAsideRunning left in dir, now
+// that the helper that ran from them has stopped. A copy still in use
+// stays until a later install.
+func removeOldCopies(dir string) {
+	for _, name := range []string{"leftoff.exe", windowlessName} {
+		old, _ := filepath.Glob(filepath.Join(dir, strings.TrimSuffix(name, ".exe")+".old-*.exe"))
+		for _, f := range old {
+			os.Remove(f)
+		}
 	}
 }
 

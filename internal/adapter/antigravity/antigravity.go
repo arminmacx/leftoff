@@ -247,7 +247,7 @@ func stepOutcome(content string) (ok bool, output string, found bool) {
 
 // StartOutput implements adapter.Adapter: agy adds a SessionStart
 // "systemMessage" step to the conversation (seen reaching the model).
-func (Adapter) StartOutput(card string) ([]byte, error) {
+func (Adapter) StartOutput(card string, _ bool) ([]byte, error) {
 	return json.Marshal(map[string]any{"injectSteps": []any{
 		map[string]any{"systemMessage": map[string]string{"systemMessage": card}},
 	}})

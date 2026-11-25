@@ -915,7 +915,7 @@ async function settingsView() {
   const lineSw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!prefs.hide_saved_line), "aria-labelledby": "line-label" });
   lineSw.addEventListener("click", async () => {
     const show = lineSw.getAttribute("aria-checked") !== "true";
-    if (await savePrefs({ ...prefs, hide_saved_line: !show }, show ? "The saved line is back" : "The saved line is hidden")) lineSw.setAttribute("aria-checked", String(show));
+    if (await savePrefs({ ...prefs, hide_saved_line: !show }, show ? "leftoff's lines are back" : "leftoff's lines are hidden")) lineSw.setAttribute("aria-checked", String(show));
   });
 
   const meaningSw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!prefs.meaning_search_off), "aria-labelledby": "meaning-label" });
@@ -1009,8 +1009,8 @@ async function settingsView() {
         tools.map((t) => h("div", { class: "tool-row" },
           h("div", {}, h("span", { class: "name" }, t.name), h("span", { class: "where" }, t.connected ? t.where : "Not connected. Run " + t.connect)),
           t.connected ? h("span", { class: "pill ok" }, "Connected") : h("button", { class: "btn", type: "button", onclick: () => copyText(t.connect, "Command") }, "Copy the command")))),
-      server ? null : setting("line", "After each task", "A short green line in Claude Code saying what was saved",
-        h("div", { class: "hstack" }, lineSw, h("span", { id: "line-label" }, "Show the saved line"))),
+      server ? null : setting("line", "leftoff's short lines", "Where you left off when a session starts, and what was saved after each task (Claude Code and Copilot)",
+        h("div", { class: "hstack" }, lineSw, h("span", { id: "line-label" }, "Show them"))),
       setting("search", "Search by meaning", "Also finds notes that say the same thing in other words; weak matches are never shown",
         h("div", { class: "hstack" }, meaningSw, h("span", { id: "meaning-label" }, "Search by meaning")), meaningState, retryBtn),
       setting("lock", "Private folders", "Nothing from sessions in these folders, or inside them, is recorded or shown to an AI",

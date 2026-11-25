@@ -101,7 +101,7 @@ func runHook(dir string, args []string) error {
 		if err != nil {
 			return err
 		}
-		out, err := ad.StartOutput(card)
+		out, err := ad.StartOutput(card, !prefs.HideSavedLine)
 		if err != nil {
 			return err
 		}
