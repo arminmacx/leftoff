@@ -35,6 +35,8 @@ func TestCheckPassword(t *testing.T) {
 	for pw, ok := range map[string]bool{
 		"short":                    false,
 		"fifteen chars!!":          true,
+		"8 chars!":                 true,
+		"7 chars":                  false,
 		"aaaaaaaaaaaaaaaaaaaa":     false,
 		"éééééééééééééééé":         false,
 		strings.Repeat("ab", 70):   false,

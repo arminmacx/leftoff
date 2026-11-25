@@ -205,7 +205,7 @@ function passwordField(id, label, autocomplete, hint) {
   return { input, err, el: h("div", { class: "field" }, h("label", { for: id }, label),
     h("div", { class: "pw" }, input, toggle), hint ? h("span", { class: "hint", id: `${id}-hint` }, hint) : null, err) };
 }
-const NEW_PASSWORD_HINT = "At least 15 characters. A few ordinary words in a row work well.";
+const NEW_PASSWORD_HINT = "At least 8 characters. Longer is safer: a few ordinary words in a row work well.";
 function gateCard(...kids) {
   // The sidebar (hidden here) owns the logo's gradient IDs: the copy gets its own.
   const mark = $(".brand-mark").cloneNode(true);

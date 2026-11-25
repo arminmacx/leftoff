@@ -26,10 +26,13 @@ const (
 	saltLen        = 16
 )
 
-// Password rules (NIST SP 800-63B-4 §3.1.1.2: at least 15 characters for a
-// single-factor password, at least 64 allowed, no composition rules).
+// Password rules. At least 8 characters (owner, 2026-11-25: 15 was too
+// many). NIST SP 800-63B-4 §3.1.1.2 asks 15 for a password used alone and
+// 8 only with a second factor; here the login throttle (5 free attempts,
+// then 1 → 15 min per address) keeps online guessing to about a hundred a
+// day. At least 64 must be allowed; no composition rules.
 const (
-	MinPasswordRunes = 15
+	MinPasswordRunes = 8
 	MaxPasswordRunes = 128
 )
 
@@ -54,7 +57,7 @@ func CheckPassword(pw string) error {
 	case !utf8.ValidString(pw):
 		return errors.New("the password isn't valid text")
 	case n < MinPasswordRunes:
-		return fmt.Errorf("use at least %d characters (you typed %d); a few ordinary words in a row work well", MinPasswordRunes, n)
+		return fmt.Errorf("use at least %d characters (you typed %d); longer is safer, and a few ordinary words in a row work well", MinPasswordRunes, n)
 	case n > MaxPasswordRunes:
 		return fmt.Errorf("use at most %d characters", MaxPasswordRunes)
 	case strings.Count(pw, string([]rune(pw)[0])) == n:

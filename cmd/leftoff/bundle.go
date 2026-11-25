@@ -71,7 +71,10 @@ const (
 // from the settings above.
 const (
 	bundleDockerfile = `# leftoff server, built from the leftoff program in this folder.
-# Nothing is downloaded: "scratch" is Docker's built-in empty image.
+# Nothing is downloaded: "scratch" is Docker's built-in empty image. So this
+# image has no shell: a terminal from Docker web interfaces can't open in it.
+# Run leftoff commands with: docker compose exec leftoff /leftoff <command>
+# For an image with a shell, use ghcr.io/arminmacx/leftoff-server instead.
 FROM scratch
 COPY leftoff /leftoff
 # An empty data folder owned by the leftoff user, so the volume starts with that owner.
@@ -88,6 +91,10 @@ CMD ["serve", "-server"]
 #   Logs:                 docker compose logs -f
 #   Forgotten password:   docker compose exec leftoff /leftoff server reset-admin
 # The memory lives in the volume "leftoff-data"; it survives updates and restarts.
+# This is the offline image: it has no shell, so the terminal button of Docker web
+# interfaces (Dockhand, Portainer) can't open it. Run leftoff commands as above.
+# With internet access, the published image has a shell: in place of "build: .",
+# use "image: ghcr.io/arminmacx/leftoff-server:{{TAG}}".
 services:
   leftoff:
     build: .
