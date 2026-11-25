@@ -57,6 +57,30 @@ func executable() (string, error) {
 	return filepath.EvalSymlinks(exe)
 }
 
+// windowlessName is leftoff built as a Windows GUI program, shipped next
+// to leftoff.exe. A console program started by a tool that has no console
+// window of its own (hooks, memory tools) gets a window that flashes on
+// screen; this copy never opens one. Like pythonw.exe next to python.exe.
+const windowlessName = "leftoffw.exe"
+
+// toolExecutable is the program the AI tools start: leftoffw.exe on
+// Windows when it's next to this one, else this program.
+func toolExecutable() (string, error) {
+	exe, err := executable()
+	if err != nil || runtime.GOOS != "windows" {
+		return exe, err
+	}
+	if w := filepath.Join(filepath.Dir(exe), windowlessName); fileExists(w) {
+		return w, nil
+	}
+	return exe, nil
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
 func connectCommand(dir string, explicitDir bool, args []string) error {
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
@@ -84,7 +108,7 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 		}
 		path = p
 	}
-	exe, err := executable()
+	exe, err := toolExecutable()
 	if err != nil {
 		return err
 	}

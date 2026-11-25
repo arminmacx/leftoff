@@ -27,7 +27,7 @@ func connectAntigravity(dir string, explicitDir bool, args []string) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	exe, err := executable()
+	exe, err := toolExecutable()
 	if err != nil {
 		return err
 	}

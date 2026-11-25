@@ -34,6 +34,10 @@ try {
   Get-ChildItem "$dest\leftoff.old-*.exe" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
   if (Test-Path "$dest\leftoff.exe") { Move-Item "$dest\leftoff.exe" ("$dest\leftoff.old-" + [guid]::NewGuid() + ".exe") }
   Copy-Item "$tmp\$name\leftoff.exe" "$dest\leftoff.exe"
+  # leftoffw.exe never opens a console window; the AI tools start this one.
+  Get-ChildItem "$dest\leftoffw.old-*.exe" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+  if (Test-Path "$dest\leftoffw.exe") { Move-Item "$dest\leftoffw.exe" ("$dest\leftoffw.old-" + [guid]::NewGuid() + ".exe") }
+  Copy-Item "$tmp\$name\leftoffw.exe" "$dest\leftoffw.exe"
 
   $userPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
   if (-not ($userPath -split ';' | Where-Object { $_ -eq $dest })) {

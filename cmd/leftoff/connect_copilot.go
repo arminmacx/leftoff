@@ -34,7 +34,7 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	exe, err := executable()
+	exe, err := toolExecutable()
 	if err != nil {
 		return err
 	}

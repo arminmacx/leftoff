@@ -305,24 +305,36 @@ func (ins *installer) settle() (string, bool, error) {
 		return "", false, err
 	}
 	if ins.goos == "windows" {
-		// A running leftoff.exe can't be replaced, but it can be renamed.
-		if old, _ := filepath.Glob(filepath.Join(dir, "leftoff.old-*.exe")); len(old) > 0 {
-			for _, f := range old {
-				os.Remove(f)
-			}
-		}
-		if _, err := os.Stat(dest); err == nil {
-			os.Rename(dest, filepath.Join(dir, fmt.Sprintf("leftoff.old-%d.exe", time.Now().UnixNano())))
-		}
+		moveAsideRunning(dir, name)
 	}
 	if err := copyFile(exe, dest, 0o755); err != nil {
 		return "", false, fmt.Errorf("copying leftoff to %s: %w", dir, err)
+	}
+	if w := filepath.Join(here, windowlessName); ins.goos == "windows" && fileExists(w) {
+		moveAsideRunning(dir, windowlessName)
+		if err := copyFile(w, filepath.Join(dir, windowlessName), 0o755); err != nil {
+			return "", false, fmt.Errorf("copying %s to %s: %w", windowlessName, dir, err)
+		}
 	}
 	fmt.Fprintf(ins.out, "\nCopied leftoff to %s, so it stays when you delete the download.\n", dir)
 	if !onPath(dir) {
 		ins.addToPath(dir)
 	}
 	return dest, true, nil
+}
+
+// moveAsideRunning renames dir/name (leftoff.exe or leftoffw.exe) out of
+// the way: a running program can't be replaced on Windows, but it can be
+// renamed. Copies left by earlier runs are removed when no longer in use.
+func moveAsideRunning(dir, name string) {
+	base := strings.TrimSuffix(name, ".exe")
+	old, _ := filepath.Glob(filepath.Join(dir, base+".old-*.exe"))
+	for _, f := range old {
+		os.Remove(f)
+	}
+	if dest := filepath.Join(dir, name); fileExists(dest) {
+		os.Rename(dest, filepath.Join(dir, fmt.Sprintf("%s.old-%d.exe", base, time.Now().UnixNano())))
+	}
 }
 
 // addToPath puts dir on the user's PATH on Windows (as the install script

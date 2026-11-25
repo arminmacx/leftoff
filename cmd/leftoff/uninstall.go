@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -146,8 +147,8 @@ func uninstallCommand(dir string, args []string) error {
 	}
 	if runtime.GOOS == "windows" {
 		// A running program can't delete itself on Windows.
-		fmt.Printf("\nLast steps: delete %s (close this window first), and remove its folder from your PATH\n"+
-			"(Settings → System → About → Advanced system settings → Environment Variables → Path).\n", exe)
+		fmt.Printf("\nLast steps: delete the folder %s (close this window first), and remove it from your PATH\n"+
+			"(Settings → System → About → Advanced system settings → Environment Variables → Path).\n", filepath.Dir(exe))
 		return nil
 	}
 	remove, err := ins.confirm(fmt.Sprintf("Remove the leftoff program (%s)?", exe), true)
