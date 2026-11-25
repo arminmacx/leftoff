@@ -188,6 +188,12 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 			return nil
 		}
 	}
+	// A helper started by an earlier version keeps running that version
+	// until it stops; stop it so the new one takes its place (local mode
+	// starts it again below, a hook does in server mode).
+	if stopHelper() {
+		fmt.Fprintln(ins.out, "Stopped the running leftoff helper so this version takes its place.")
+	}
 
 	m := *mode
 	if m == "" {
