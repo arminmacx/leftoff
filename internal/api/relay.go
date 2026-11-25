@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/remote"
+	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
 // relayReads are the local routes a paired computer forwards to the server:
 // what hooks and MCP read (SPEC.md §3b).
 var relayReads = []string{
-	"GET /api/v1/resume", "GET /api/v1/search", "GET /api/v1/timeline",
+	"GET /api/v1/search", "GET /api/v1/timeline",
 	"GET /api/v1/notes", "GET /api/v1/notes/{id}", "GET /api/v1/meaning",
 }
 
@@ -30,7 +31,7 @@ type RelaySource interface {
 // Relay is the helper's local API on a paired computer. Hooks and MCP call
 // it exactly as in local mode; reads go on to the server after waiting
 // batches are sent, and the dashboard lives on the server.
-func Relay(rc *remote.Client, src RelaySource, version string, stop func(), logger *slog.Logger) http.Handler {
+func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop func(), logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	started := time.Now()
 	fwd := rc.Forward(src.MarkOffline)
@@ -66,6 +67,50 @@ func Relay(rc *remote.Client, src RelaySource, version string, stop func(), logg
 	for _, p := range relayReads {
 		mux.HandleFunc(p, read)
 	}
+	// The resume card: each one from the server is saved, and the saved
+	// copy is shown, marked, when the server can't be reached.
+	mux.HandleFunc("GET /api/v1/resume", func(w http.ResponseWriter, r *http.Request) {
+		project, tool := r.URL.Query().Get("project"), r.URL.Query().Get("tool")
+		if !src.Offline() {
+			if err := src.DrainForRead(r.Context()); err != nil {
+				logger.Warn("sending waiting events before a read", "err", err)
+			}
+		}
+		if !src.Offline() {
+			status, body, err := rc.Get(r.Context(), "/api/v1/resume?"+r.URL.RawQuery)
+			if err == nil && status < http.StatusInternalServerError {
+				var card struct {
+					Text string `json:"text"`
+				}
+				if status == http.StatusOK && json.Unmarshal(body, &card) == nil {
+					if card.Text == "" {
+						remote.DeleteCard(dataDir, server, project, tool) // nothing to show there now (or it became private)
+					} else if err := remote.SaveCard(dataDir, server, project, tool, card.Text, time.Now()); err != nil {
+						logger.Warn("saving the card for outages", "err", err)
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(status)
+				w.Write(body)
+				return
+			}
+			if err != nil && r.Context().Err() == nil {
+				src.MarkOffline(err)
+			}
+			// A server error (5xx) falls back to the saved card too.
+		}
+		if private, err := src.Private(project); err != nil || private {
+			writeError(w, http.StatusBadGateway, "the leftoff server at "+server+" can't be reached right now")
+			return
+		}
+		if text, at, ok := remote.LoadCard(dataDir, server, project, tool); ok {
+			writeJSON(w, http.StatusOK, map[string]string{"text": "(The leftoff server can't be reached, so this is the card saved " +
+				store.Ago(time.Now(), at) + "; the latest work may be missing.)\n" + text})
+			return
+		}
+		writeError(w, http.StatusBadGateway, "the leftoff server at "+server+" can't be reached right now; captured events wait here and are sent when it's back")
+	})
 	// Saving a note (MCP save) honours this computer's private folders
 	// before anything leaves it.
 	mux.HandleFunc("POST /api/v1/notes", func(w http.ResponseWriter, r *http.Request) {

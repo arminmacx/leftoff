@@ -275,6 +275,35 @@ func (c *Client) Forward(unreachable func(error)) http.Handler {
 	}
 }
 
+// Get sends a GET with the device key. err is set only when the server
+// couldn't be asked; any answer comes back as status and body.
+func (c *Client) Get(ctx context.Context, pathAndQuery string) (status int, body []byte, err error) {
+	u, err := c.base.Parse(pathAndQuery)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfg.DeviceKey)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxCardBody+1))
+	if err != nil || len(body) > maxCardBody {
+		// The server answered but the body didn't arrive whole: a server
+		// problem, not an unreachable server.
+		return http.StatusBadGateway, []byte(`{"error":"the leftoff server's answer was cut off or too large"}`), nil
+	}
+	return resp.StatusCode, body, nil
+}
+
+// maxCardBody caps a resume answer read by Get (cards are a few KB).
+const maxCardBody = 1 << 20
+
 // Admin is the login a pairing receives when it set the server up.
 type Admin struct {
 	User         string `json:"user"`

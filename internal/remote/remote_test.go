@@ -107,7 +107,7 @@ func TestPairSendAndRelay(t *testing.T) {
 
 	// The local relay answers health itself and forwards reads with the key.
 	src := &fakeSource{dir: dir}
-	relay := httptest.NewServer(api.Relay(rc, src, "test", func() {}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	relay := httptest.NewServer(api.Relay(rc, src, dir, "test", func() {}, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	defer relay.Close()
 	get := func(path string) (int, string) {
 		req, _ := http.NewRequest("GET", relay.URL+path, nil)
@@ -155,6 +155,19 @@ func TestPairSendAndRelay(t *testing.T) {
 	if st, body := get("/api/v1/search?q=cache"); st != http.StatusBadGateway || src.drained != before || !strings.Contains(body, "can't be reached") {
 		t.Fatalf("offline read: %d %s", st, body)
 	}
+	// …but a new session still gets the last card, marked as a saved copy.
+	if st, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); st != 200 || !strings.Contains(body, "saved just now") || !strings.Contains(body, "Moved the cache") {
+		t.Fatalf("saved card while offline: %d %s", st, body)
+	}
+	if st, _ := get("/api/v1/resume?project=/w/other&tool=claude-code&session=new"); st != http.StatusBadGateway {
+		t.Fatalf("no saved card for another project: %d", st)
+	}
+	// A folder made private afterwards never shows its saved card.
+	settings.Save(dir, settings.Settings{Ignored: []string{"/w/secret", "/w/app"}})
+	if st, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); st != http.StatusBadGateway || strings.Contains(body, "Moved the cache") {
+		t.Fatalf("private folder's saved card shown: %d %s", st, body)
+	}
+	settings.Save(dir, settings.Settings{Ignored: []string{"/w/secret"}})
 	src.offline = false
 
 	// A batch over the size limit goes in parts, each saved once.

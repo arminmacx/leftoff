@@ -56,6 +56,8 @@ Usage:
   leftoff serve [-addr host:port]     run the local memory service (started automatically by hooks)
   leftoff serve -server [-addr :port] run the LAN server (HTTPS, admin login, device keys; port 47475)
   leftoff server reset-admin          on the server machine: new admin password and recovery code
+  leftoff server health               on the server machine: exit 0 if the server answers (Docker uses it)
+  leftoff server bundle <folder>      write the files to build and run the server with Docker
   leftoff pair [-name n] <code>       connect this computer to a leftoff server (code from its page)
   leftoff unpair                      stop using the server; this computer uses its local memory again
   leftoff connect claude-code         add leftoff's hooks and MCP server to Claude Code

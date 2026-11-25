@@ -69,6 +69,16 @@ func LoadOrCreate(dataDir string) (cert tls.Certificate, created bool, err error
 	return cert, true, err
 }
 
+// Load reads the certificate in <dataDir>/tls without making one.
+func Load(dataDir string) (tls.Certificate, error) {
+	dir := filepath.Join(dataDir, Dir)
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, CertFile), filepath.Join(dir, KeyFile))
+	if err != nil {
+		return cert, fmt.Errorf("tls: no usable server certificate in %s (has the server started here?): %w", dir, err)
+	}
+	return cert, nil
+}
+
 // Fingerprint is the SHA-256 of a certificate's DER bytes, in lowercase hex.
 func Fingerprint(der []byte) string {
 	sum := sha256.Sum256(der)

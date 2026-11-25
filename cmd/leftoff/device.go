@@ -61,7 +61,7 @@ func serveDevice(ctx context.Context, stop context.CancelFunc, dir, addr string,
 		return err
 	}
 	httpServer := &http.Server{
-		Handler:           api.Relay(rc, ingester, version, stop, logger),
+		Handler:           api.Relay(rc, ingester, dir, version, stop, logger),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,

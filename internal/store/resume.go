@@ -372,6 +372,9 @@ GROUP BY s.tool HAVING max(s.last_at) > ? ORDER BY max(s.last_at) DESC LIMIT ?`,
 // hoursUntilDays: younger times are shown in hours, older ones in days.
 const hoursUntilDays = 48 * time.Hour
 
+// Ago writes a short relative time ("3 h ago"), as in the resume card.
+func Ago(now, t time.Time) string { return ago(now, t) }
+
 // ago writes a short relative time.
 func ago(now, t time.Time) string {
 	d := now.Sub(t)

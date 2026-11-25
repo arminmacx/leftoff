@@ -9,11 +9,27 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/store"
 )
 
-// serverCommand runs `leftoff server <sub>` on the server machine.
+// serverCommand runs `leftoff server <sub>`.
 func serverCommand(dir string, args []string) error {
-	if len(args) != 1 || args[0] != "reset-admin" {
-		return errors.New("server needs a subcommand: reset-admin")
+	if len(args) == 0 {
+		return errors.New("server needs a subcommand: reset-admin, health or bundle")
 	}
+	switch args[0] {
+	case "reset-admin":
+		if len(args) != 1 {
+			return errors.New("usage: leftoff server reset-admin")
+		}
+		return resetAdmin(dir)
+	case "health":
+		return serverHealth(dir, args[1:])
+	case "bundle":
+		return serverBundle(args[1:])
+	}
+	return fmt.Errorf("unknown server subcommand %q: use reset-admin, health or bundle", args[0])
+}
+
+// resetAdmin sets a new admin password and recovery code, on the server machine.
+func resetAdmin(dir string) error {
 	password, err := auth.RandomPassword()
 	if err != nil {
 		return err

@@ -53,6 +53,9 @@ func pairCommand(dir string, args []string) error {
 	if err := remote.Save(dir, cfg); err != nil {
 		return err
 	}
+	if err := remote.ClearCards(dir); err != nil {
+		fmt.Println("Couldn't clear the cards saved from the earlier pairing:", err)
+	}
 	fmt.Printf("Paired with %s as %q.\n", cfg.URL, cfg.Device)
 	if admin != nil {
 		fmt.Printf("\nThis computer set up the server. The admin login for its web page (shown only now):\n\n"+
@@ -77,6 +80,9 @@ func unpairCommand(dir string) error {
 	}
 	if err := remote.Remove(dir); err != nil {
 		return err
+	}
+	if err := remote.ClearCards(dir); err != nil {
+		fmt.Println("Couldn't remove the cards saved from the server:", err)
 	}
 	fmt.Printf("Unpaired from %s. This computer uses its local memory again.\n"+
 		"To remove it from the server's list too, open the server's Settings → Devices.\n", cfg.URL)
