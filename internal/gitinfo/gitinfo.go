@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/proc"
 )
 
 // Timeout bounds every git call; a slow or huge repo must not delay a session start.
@@ -30,7 +31,7 @@ func Uncommitted(dir string) []string {
 	defer cancel()
 	// -z: NUL-separated and never quoted, so any file name works.
 	// --untracked-files=all: files inside new folders are listed one by one.
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all").Output()
+	out, err := proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all")).Output()
 	if err != nil {
 		return nil
 	}
@@ -50,7 +51,7 @@ func Changed(dir string) []event.ChangedFile {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	out, err := proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")).Output()
 	if err != nil {
 		return nil
 	}
@@ -100,7 +101,7 @@ func Commits(dir string, since time.Time, max int) []event.Commit {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	root, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	root, err := proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")).Output()
 	if err != nil {
 		return nil
 	}
@@ -115,7 +116,7 @@ func Commits(dir string, since time.Time, max int) []event.Commit {
 	if !since.IsZero() {
 		args = append(args, "--since=@"+strconv.FormatInt(since.Unix(), 10))
 	}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	out, err := proc.Hide(exec.CommandContext(ctx, "git", args...)).Output()
 	if err != nil {
 		return nil
 	}

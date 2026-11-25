@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/proc"
 )
 
 // Limits.
@@ -79,12 +80,12 @@ func diffLines(path string) (added, removed []string, tracked bool) {
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	if exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--error-unmatch", "--", base).Run() != nil {
+	if proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--error-unmatch", "--", base)).Run() != nil {
 		return nil, nil, false
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), Timeout)
 	defer cancel2()
-	out, err := exec.CommandContext(ctx2, "git", "-C", dir, "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", base).Output()
+	out, err := proc.Hide(exec.CommandContext(ctx2, "git", "-C", dir, "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", base)).Output()
 	if err != nil {
 		return nil, nil, true
 	}
