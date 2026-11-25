@@ -1,0 +1,4 @@
+# Byte-exact files: checksummed or compared exactly, so Git must not change
+# their line endings (it would on Windows checkouts).
+internal/embed/model/** -text
+internal/embed/testdata/** -text

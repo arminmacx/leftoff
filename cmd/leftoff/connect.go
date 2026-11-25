@@ -38,6 +38,10 @@ func quoteArg(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(s) + `"`
 }
 
+// psQuote quotes s for PowerShell: single quotes are literal there, and a
+// quote inside is doubled.
+func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
 func executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -96,10 +100,20 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 			timeout = sessionStartTimeoutSec
 		}
 		groups := withoutOurHooks(hooks[ev])
+		// Exec form: the program and its arguments, no shell, so paths
+		// with spaces or backslashes work everywhere (on Windows a hook
+		// would otherwise run in Git Bash or PowerShell). Verified with
+		// Claude Code 2.1.332 (SPEC.md §5.3b).
+		args := []any{}
+		if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
+			args = append(args, "-data-dir", dir)
+		}
+		args = append(args, "hook", claudecode.Tool, ev)
 		groups = append(groups, map[string]any{
 			"hooks": []any{map[string]any{
 				"type":    "command",
-				"command": prefix + hookMarker + ev,
+				"command": exe,
+				"args":    args,
 				"timeout": timeout,
 			}},
 		})
@@ -213,10 +227,8 @@ func withoutHooks(v any, marker string) []any {
 		handlers, _ := gm["hooks"].([]any)
 		var keep []any
 		for _, h := range handlers {
-			if hm, ok := h.(map[string]any); ok {
-				if cmd, _ := hm["command"].(string); strings.Contains(cmd, marker) {
-					continue
-				}
+			if hm, ok := h.(map[string]any); ok && isOurHandler(hm, marker) {
+				continue
 			}
 			keep = append(keep, h)
 		}
@@ -227,6 +239,21 @@ func withoutHooks(v any, marker string) []any {
 		out = append(out, gm)
 	}
 	return out
+}
+
+// isOurHandler reports whether a hook handler is leftoff's: its shell
+// command (older form) or its exec-form arguments carry the marker.
+func isOurHandler(h map[string]any, marker string) bool {
+	if cmd, _ := h["command"].(string); strings.Contains(cmd, marker) {
+		return true
+	}
+	args, _ := h["args"].([]any)
+	words := make([]string, 0, len(args))
+	for _, a := range args {
+		s, _ := a.(string)
+		words = append(words, s)
+	}
+	return len(words) > 0 && strings.Contains(" "+strings.Join(words, " ")+" ", marker)
 }
 
 func readSettings(path string) (map[string]any, error) {

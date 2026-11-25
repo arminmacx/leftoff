@@ -40,8 +40,10 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 	}
 	withDir := explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != ""
 	prefix := quoteArg(exe)
+	psPrefix := "& " + psQuote(exe) // Windows runs the "powershell" command
 	if withDir {
 		prefix += " -data-dir " + quoteArg(dir)
+		psPrefix += " -data-dir " + psQuote(dir)
 	}
 
 	hooks := map[string]any{}
@@ -50,9 +52,10 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 		if ev == "sessionStart" {
 			timeout = sessionStartTimeoutSec
 		}
-		// "bash" is the key verified on Linux; Windows (powershell) is not
-		// set up yet.
-		hooks[ev] = []any{map[string]any{"type": "command", "bash": prefix + copilot.HookMarker + ev, "timeoutSec": timeout}}
+		// Copilot CLI runs "bash" on macOS and Linux and "powershell" on
+		// Windows (docs.github.com hooks reference, SPEC.md §5.3d).
+		hooks[ev] = []any{map[string]any{"type": "command", "bash": prefix + copilot.HookMarker + ev,
+			"powershell": psPrefix + copilot.HookMarker + ev, "timeoutSec": timeout}}
 	}
 	data, err := json.MarshalIndent(map[string]any{"version": 1, "hooks": hooks}, "", "  ")
 	if err != nil {

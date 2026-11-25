@@ -40,8 +40,6 @@ const (
 	MaxLineBytes = 256 << 10
 	// DefaultMaxBytes caps the whole spool (active + pending).
 	DefaultMaxBytes = 256 << 20
-	// lockRetry is how often a waiting append tries the lock again.
-	lockRetry = 5 * time.Millisecond
 	// readBufferBytes is the starting line buffer when reading a batch.
 	readBufferBytes = 64 << 10
 )
@@ -60,18 +58,30 @@ func Open(dataDir string) (*Spool, error) {
 	return &Spool{dir: dir}, nil
 }
 
+// lock waits for the spool lock in the operating system's queue, so
+// writers arriving together take turns. (Retrying a try-lock let one writer
+// lose every round on Windows, where each append's disk sync is slow.)
 func (s *Spool) lock(ctx context.Context) (*flock.Flock, error) {
 	l := flock.New(filepath.Join(s.dir, lockName))
 	ctx, cancel := context.WithTimeout(ctx, LockWait)
 	defer cancel()
-	ok, err := l.TryLockContext(ctx, lockRetry)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
+	got := make(chan error, 1)
+	go func() { got <- l.Lock() }()
+	select {
+	case err := <-got:
+		if err != nil {
+			return nil, err
+		}
+		return l, nil
+	case <-ctx.Done():
+		// Gave up; release the lock should the wait still succeed.
+		go func() {
+			if <-got == nil {
+				l.Unlock()
+			}
+		}()
 		return nil, errors.New("spool: lock busy")
 	}
-	return l, nil
 }
 
 // Append writes events as lines and syncs them to disk before returning.

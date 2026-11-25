@@ -103,7 +103,7 @@ func TestTranscript(t *testing.T) {
 	}
 
 	// Stop: the hook notes the size; the reply arrives after it.
-	c := read(t, "Stop", `{`+common+`,"transcriptPath":"`+path+`","hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","fullyIdle":true}`)
+	c := read(t, "Stop", `{`+common+`,"transcriptPath":"`+js(path)+`","hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","fullyIdle":true}`)
 	if !c.TurnEnd || len(c.Events) != 1 || c.Events[0].Kind != event.AssistantMessage || c.Events[0].TranscriptSize != int64(len(turn1)) {
 		t.Fatalf("Stop: %+v", c)
 	}
@@ -148,8 +148,11 @@ func TestCommandOutcomeStepWrittenTwice(t *testing.T) {
 func TestShellReadsBecomeFileReads(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.go"), "package a\n")
-	ev := read(t, "PostToolUse", `{"conversationId":"c1","cwd":"`+dir+`","workspacePaths":["`+dir+`"],"hookEventName":"PostToolUse","stepIdx":3,"error":"","toolCall":{"args":{"CommandLine":"cat a.go"},"name":"run_command"}}`).Events
+	ev := read(t, "PostToolUse", `{"conversationId":"c1","cwd":"`+js(dir)+`","workspacePaths":["`+js(dir)+`"],"hookEventName":"PostToolUse","stepIdx":3,"error":"","toolCall":{"args":{"CommandLine":"cat a.go"},"name":"run_command"}}`).Events
 	if len(ev) != 2 || ev[1].Kind != event.FileRead || ev[1].Path != filepath.Join(dir, "a.go") {
 		t.Fatalf("events: %+v", ev)
 	}
 }
+
+// js escapes s for use inside a JSON string (Windows paths have backslashes).
+func js(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }

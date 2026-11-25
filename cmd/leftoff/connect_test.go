@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff/internal/adapter/codex"
 	"github.com/arminmacx/leftoff/internal/adapter/copilot"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,7 +19,8 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
   "model": "opus",
   "permissions": {"allow": ["Bash(git *)"]},
   "hooks": {
-    "Stop": [{"hooks": [{"type": "command", "command": "notify-send done"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "notify-send done"}]},
+             {"hooks": [{"type": "command", "command": "/old/leftoff hook claude-code Stop"}]}],
     "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}]
   }
 }`
@@ -36,11 +39,28 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 	if got["model"] != "opus" || got["permissions"] == nil {
 		t.Fatalf("other settings lost: %s", data)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 { // Windows has no Unix modes
 		t.Errorf("file mode changed to %v", info.Mode().Perm())
 	}
-	if n := strings.Count(string(data), hookMarker+"Stop"); n != 1 {
-		t.Fatalf("our Stop hook appears %d times", n)
+	// One leftoff handler per event, in exec form (the older shell-form one replaced).
+	ours := 0
+	for _, g := range got["hooks"].(map[string]any)["Stop"].([]any) {
+		for _, h := range g.(map[string]any)["hooks"].([]any) {
+			hm := h.(map[string]any)
+			if isOurHandler(hm, hookMarker) {
+				ours++
+				args, _ := hm["args"].([]any)
+				if cmd, _ := hm["command"].(string); strings.Contains(cmd, " ") || len(args) < 3 || args[len(args)-1] != "Stop" || args[len(args)-3] != "hook" {
+					t.Fatalf("not the exec form: %v", hm)
+				}
+			}
+		}
+	}
+	if ours != 1 {
+		t.Fatalf("our Stop hook appears %d times", ours)
+	}
+	if !claudecode.Connected(path) {
+		t.Fatal("Connected doesn't see the exec-form hooks")
 	}
 	for _, keep := range []string{"notify-send done", "guard.sh"} {
 		if !strings.Contains(string(data), keep) {
@@ -56,7 +76,7 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(path)
-	if strings.Contains(string(data), hookMarker) {
+	if claudecode.Connected(path) || strings.Contains(string(data), hookMarker) {
 		t.Fatalf("our hooks still present after disconnect: %s", data)
 	}
 	if !strings.Contains(string(data), "notify-send done") || !strings.Contains(string(data), "guard.sh") || !strings.Contains(string(data), `"model": "opus"`) {
@@ -104,7 +124,7 @@ func TestConnectKeepsSymlinkedSettings(t *testing.T) {
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("settings symlink was replaced by a plain file")
 	}
-	if data, _ := os.ReadFile(target); !strings.Contains(string(data), hookMarker) {
+	if !claudecode.Connected(target) {
 		t.Fatal("hooks not written to the symlink target")
 	}
 }
@@ -120,6 +140,21 @@ func TestConnectCopilotRemembersItsFolder(t *testing.T) {
 	}
 	if got, _ := copilot.ConnectedHooksDir(data); got != hooks {
 		t.Fatalf("remembered folder %q, want %q", got, hooks)
+	}
+	// Both shells get a command: bash (macOS, Linux) and PowerShell (Windows).
+	raw, _ := os.ReadFile(filepath.Join(hooks, copilot.HooksFileName))
+	var file struct {
+		Hooks map[string][]map[string]any `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	for ev, entries := range file.Hooks {
+		ps, _ := entries[0]["powershell"].(string)
+		bash, _ := entries[0]["bash"].(string)
+		if !strings.HasPrefix(ps, "& '") || !strings.HasSuffix(ps, " hook copilot-cli "+ev) || !strings.HasSuffix(bash, " hook copilot-cli "+ev) {
+			t.Fatalf("%s: bash %q, powershell %q", ev, bash, ps)
+		}
 	}
 	if err := disconnectCommand(data, []string{"copilot-cli"}); err != nil {
 		t.Fatal(err)

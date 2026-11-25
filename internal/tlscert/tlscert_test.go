@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestCreateReloadAndPin(t *testing.T) {
 		t.Fatalf("create: %v created=%v", err, created)
 	}
 	fp := Fingerprint(cert.Certificate[0])
-	if info, err := os.Stat(filepath.Join(dir, Dir, KeyFile)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(filepath.Join(dir, Dir, KeyFile)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("key file mode: %v %v", info.Mode(), err)
 	}
 	again, created, err := LoadOrCreate(dir)

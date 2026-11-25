@@ -10,6 +10,15 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/arminmacx/leftoff/actions/workflows/ci.yml"><img src="https://github.com/arminmacx/leftoff/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/arminmacx/leftoff/actions/workflows/release.yml"><img src="https://github.com/arminmacx/leftoff/actions/workflows/release.yml/badge.svg" alt="Release build"></a>
+  <a href="https://github.com/arminmacx/leftoff/releases"><img src="https://img.shields.io/badge/download-Windows%20%7C%20macOS%20%7C%20Linux-6e56cf" alt="Downloads for Windows, macOS and Linux"></a>
+  <a href="https://github.com/arminmacx/leftoff/pkgs/container/leftoff-server"><img src="https://img.shields.io/badge/docker-ghcr.io%2Farminmacx%2Fleftoff--server-2496ED" alt="Server image on GitHub Container Registry"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/go-1.27-00ADD8" alt="Go 1.27">
+</p>
+
+<p align="center">
   <a href="#get-started">Get started</a> ·
   <a href="#open-the-dashboard">Open the dashboard</a> ·
   <a href="#use-it-on-several-computers">Several computers</a> ·

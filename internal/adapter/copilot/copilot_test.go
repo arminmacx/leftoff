@@ -1,8 +1,10 @@
 package copilot
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,9 @@ func TestResumeExclude(t *testing.T) {
 }
 
 func TestTools(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("written with Unix paths and bash quoting; Windows paths are tested separately")
+	}
 	ev := read(t, "postToolUse", `{"sessionId":"s1","cwd":"/w/proj","toolName":"view","toolArgs":{"path":"/w/proj/notes.txt"},"toolResult":{"resultType":"success","textResultForLlm":"first line\n"}}`, nil)
 	if len(ev) != 1 || ev[0].Kind != event.FileRead || ev[0].Path != "/w/proj/notes.txt" {
 		t.Fatalf("view: %+v", ev)
@@ -87,7 +92,7 @@ func TestReplyFromTranscript(t *testing.T) {
 
 	// The hook only notes the log and its size: in Copilot 1.0.115 the reply
 	// is not yet in the file when agentStop runs.
-	call, err := Adapter{}.Read("agentStop", strings.NewReader(`{"sessionId":"s1","cwd":"/w","transcriptPath":"`+path+`","stopReason":"end_turn","stop_hook_active":false}`), func(string) string { return "" }, time.Now())
+	call, err := Adapter{}.Read("agentStop", strings.NewReader(`{"sessionId":"s1","cwd":"/w","transcriptPath":"`+js(path)+`","stopReason":"end_turn","stop_hook_active":false}`), func(string) string { return "" }, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +133,9 @@ func write(t *testing.T, path, content string) {
 }
 
 func TestEditTools(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("written with Unix paths and bash quoting; Windows paths are tested separately")
+	}
 	for _, c := range []struct{ tool, args, kind string }{
 		{"edit", `{"path":"/w/a.go","old_str":"x","new_str":"y"}`, event.FileEdit},
 		{"str_replace", `{"path":"/w/a.go","old_str":"x","new_str":"y"}`, event.FileEdit},
@@ -162,7 +170,7 @@ func TestReplyAfterHugeLine(t *testing.T) {
 
 func TestUnreadableTranscript(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone.jsonl")
-	ev := read(t, "agentStop", `{"sessionId":"s1","cwd":"/w","transcriptPath":"`+missing+`"}`, nil)
+	ev := read(t, "agentStop", `{"sessionId":"s1","cwd":"/w","transcriptPath":"`+js(missing)+`"}`, nil)
 	if len(ev) != 1 || ev[0].Kind != event.AssistantMessage || ev[0].Transcript != "" {
 		t.Fatalf("agentStop without a readable log: %+v", ev)
 	}
@@ -181,14 +189,17 @@ func TestOutputs(t *testing.T) {
 func TestShellReadsBecomeFileReads(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.go"), "package a\n")
-	ev := read(t, "postToolUse", `{"sessionId":"s1","cwd":"`+dir+`","toolName":"bash","toolArgs":{"command":"head -n 20 a.go"},"toolResult":{"resultType":"success","textResultForLlm":"package a\n<shellId: 0 completed with exit code 0>"}}`, nil)
+	ev := read(t, "postToolUse", `{"sessionId":"s1","cwd":"`+js(dir)+`","toolName":"bash","toolArgs":{"command":"head -n 20 a.go"},"toolResult":{"resultType":"success","textResultForLlm":"package a\n<shellId: 0 completed with exit code 0>"}}`, nil)
 	if len(ev) != 2 || ev[1].Kind != event.FileRead || ev[1].Path != filepath.Join(dir, "a.go") || ev[1].Tool != Tool {
 		t.Fatalf("events: %+v", ev)
 	}
 	// The same rule as the other tools: a failed command line (its status
 	// is the last part's) still read the files.
-	ev = read(t, "postToolUse", `{"sessionId":"s1","cwd":"`+dir+`","toolName":"bash","toolArgs":{"command":"cat a.go | grep missing"},"toolResult":{"resultType":"success","textResultForLlm":"\n<shellId: 0 completed with exit code 1>"}}`, nil)
+	ev = read(t, "postToolUse", `{"sessionId":"s1","cwd":"`+js(dir)+`","toolName":"bash","toolArgs":{"command":"cat a.go | grep missing"},"toolResult":{"resultType":"success","textResultForLlm":"\n<shellId: 0 completed with exit code 1>"}}`, nil)
 	if len(ev) != 2 || *ev[0].OK || ev[1].Kind != event.FileRead {
 		t.Fatalf("failed command: %+v", ev)
 	}
 }
+
+// js escapes s for use inside a JSON string (Windows paths have backslashes).
+func js(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }

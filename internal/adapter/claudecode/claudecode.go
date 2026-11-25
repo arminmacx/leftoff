@@ -291,7 +291,32 @@ func SettingsPath() (string, error) {
 // Connected reports whether leftoff's hooks are in the settings file.
 func Connected(settingsPath string) bool {
 	data, err := os.ReadFile(settingsPath)
-	return err == nil && strings.Contains(string(data), HookMarker)
+	if err != nil {
+		return false
+	}
+	if strings.Contains(string(data), HookMarker) {
+		return true // the older shell form
+	}
+	var s struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Args []string `json:"args"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	for _, groups := range s.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if strings.Contains(" "+strings.Join(h.Args, " ")+" ", HookMarker) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Saved-line styling: the whole line in green, starting with a symbol that

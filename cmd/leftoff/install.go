@@ -164,6 +164,29 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 	}
 	fmt.Fprintln(ins.out, "leftoff keeps a memory for your AI coding tools, so a new session starts where the last one stopped.")
 
+	// Run from a download folder? Copy leftoff to its permanent place
+	// first and continue from there, so the tools' hooks point at a file
+	// that stays (SPEC.md §4).
+	if os.Getenv(envRelaunched) == "" {
+		dest, moved, err := ins.settle()
+		if err != nil {
+			return err
+		}
+		if moved {
+			cmd := exec.Command(dest, os.Args[1:]...)
+			cmd.Env = append(os.Environ(), envRelaunched+"=1")
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					os.Exit(exit.ExitCode())
+				}
+				return err
+			}
+			return nil
+		}
+	}
+
 	m := *mode
 	if m == "" {
 		i, err := ins.ask("Where should the memory live?", []option{
@@ -211,6 +234,106 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 
 // stdinIsTerminal reports whether a person can answer questions; a file
 // check isn't enough (/dev/null is a character device too).
+// envRelaunched marks an installer started again from leftoff's permanent place.
+const envRelaunched = "LEFTOFF_INSTALL_RELAUNCHED"
+
+// installDir is where leftoff lives for good: the folder the install
+// scripts use.
+func installDir(goos string) (string, error) {
+	if goos == "windows" {
+		if d := os.Getenv("LOCALAPPDATA"); d != "" {
+			return filepath.Join(d, "Programs", "leftoff"), nil
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if goos == "windows" {
+		return filepath.Join(home, "AppData", "Local", "Programs", "leftoff"), nil
+	}
+	return filepath.Join(home, ".local", "bin"), nil
+}
+
+// onPath reports whether dir is one of the folders on the PATH.
+func onPath(dir string) bool {
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if p != "" && sameDir(p, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameDir(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// settle copies the running leftoff to installDir when it runs from a
+// folder that isn't on the PATH (a download or unpacked archive). It
+// reports where it put it.
+func (ins *installer) settle() (string, bool, error) {
+	exe, err := executable()
+	if err != nil {
+		return "", false, err
+	}
+	here := filepath.Dir(exe)
+	dir, err := installDir(ins.goos)
+	if err != nil {
+		return "", false, err
+	}
+	if onPath(here) || sameDir(here, dir) {
+		return exe, false, nil
+	}
+	name := "leftoff"
+	if ins.goos == "windows" {
+		name = "leftoff.exe"
+	}
+	dest := filepath.Join(dir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", false, err
+	}
+	if ins.goos == "windows" {
+		// A running leftoff.exe can't be replaced, but it can be renamed.
+		if old, _ := filepath.Glob(filepath.Join(dir, "leftoff.old-*.exe")); len(old) > 0 {
+			for _, f := range old {
+				os.Remove(f)
+			}
+		}
+		if _, err := os.Stat(dest); err == nil {
+			os.Rename(dest, filepath.Join(dir, fmt.Sprintf("leftoff.old-%d.exe", time.Now().UnixNano())))
+		}
+	}
+	if err := copyFile(exe, dest, 0o755); err != nil {
+		return "", false, fmt.Errorf("copying leftoff to %s: %w", dir, err)
+	}
+	fmt.Fprintf(ins.out, "\nCopied leftoff to %s, so it stays when you delete the download.\n", dir)
+	if !onPath(dir) {
+		ins.addToPath(dir)
+	}
+	return dest, true, nil
+}
+
+// addToPath puts dir on the user's PATH on Windows (as the install script
+// does), and says how elsewhere.
+func (ins *installer) addToPath(dir string) {
+	if ins.goos != "windows" {
+		fmt.Fprintf(ins.out, "%s isn't on your PATH yet. Add this line to your shell's profile (~/.profile or ~/.zshrc):\n  export PATH=\"%s:$PATH\"\n", dir, dir)
+		return
+	}
+	script := fmt.Sprintf(`$d = %s; $p = [string][Environment]::GetEnvironmentVariable('Path','User'); `+
+		`if (-not ($p -split ';' | Where-Object { $_ -eq $d })) { [Environment]::SetEnvironmentVariable('Path', ($(if ($p) { $p.TrimEnd(';') + ';' } else { '' }) + $d), 'User') }`, psQuote(dir))
+	if _, err := ins.run("powershell", "-NoProfile", "-NonInteractive", "-Command", script); err != nil {
+		fmt.Fprintf(ins.out, "Couldn't add %s to your PATH (%v); add it in Settings → System → About → Advanced system settings → Environment Variables.\n", dir, err)
+		return
+	}
+	fmt.Fprintf(ins.out, "Added %s to your PATH; new terminals will find leftoff.\n", dir)
+}
+
 func stdinIsTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 func runCaptured(name string, args ...string) (string, error) {

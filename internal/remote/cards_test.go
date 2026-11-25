@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -28,7 +29,7 @@ func TestSavedCardsKeepTheNewest(t *testing.T) {
 	if text, _, ok := LoadCard(dir, "https://s", "/p/last", "claude-code"); !ok || text != "card" {
 		t.Fatal("the newest card is missing")
 	}
-	if info, _ := os.Stat(cardPath(dir, "https://s", "/p/last", "claude-code")); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(cardPath(dir, "https://s", "/p/last", "claude-code")); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("card file mode %v", info.Mode())
 	}
 	if _, _, ok := LoadCard(dir, "https://other", "/p/last", "claude-code"); ok {

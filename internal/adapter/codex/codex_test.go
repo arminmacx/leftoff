@@ -1,8 +1,10 @@
 package codex
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,9 @@ func TestSessionPromptReply(t *testing.T) {
 }
 
 func TestTools(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("written with Unix paths and bash quoting; Windows paths are tested separately")
+	}
 	ev := read(t, "PostToolUse", `{"session_id":"s1","turn_id":"t1","cwd":"/w/proj","transcript_path":"/w/rollout.jsonl","tool_name":"Bash","tool_input":{"command":"ls /nonexistent-dir-xyz"},"tool_response":"ls: cannot access '/nonexistent-dir-xyz': No such file or directory\n","tool_use_id":"c2"}`).Events
 	if len(ev) != 1 || ev[0].Kind != event.ToolCall || ev[0].OK != nil || ev[0].Command != "ls /nonexistent-dir-xyz" || ev[0].Transcript != "/w/rollout.jsonl" || ev[0].TranscriptRef != "c2" {
 		t.Fatalf("Bash: %+v", ev)
@@ -98,8 +103,11 @@ func TestShellReadsBecomeFileReads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ev := read(t, "PostToolUse", `{"session_id":"s1","turn_id":"t1","cwd":"`+dir+`","tool_name":"Bash","tool_input":{"command":"sed -n '1,200p' main.go"},"tool_response":"package main\n","tool_use_id":"c1"}`).Events
+	ev := read(t, "PostToolUse", `{"session_id":"s1","turn_id":"t1","cwd":"`+js(dir)+`","tool_name":"Bash","tool_input":{"command":"sed -n '1,200p' main.go"},"tool_response":"package main\n","tool_use_id":"c1"}`).Events
 	if len(ev) != 2 || ev[0].Kind != event.ToolCall || ev[1].Kind != event.FileRead || ev[1].Path != filepath.Join(dir, "main.go") || ev[1].Turn != "t1" || ev[1].Session != "s1" {
 		t.Fatalf("events: %+v", ev)
 	}
 }
+
+// js escapes s for use inside a JSON string (Windows paths have backslashes).
+func js(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }

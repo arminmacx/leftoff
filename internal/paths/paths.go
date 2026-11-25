@@ -72,6 +72,12 @@ func migrate(legacy, dir string) string {
 	if err != nil || !ok {
 		return legacy // in use right now
 	}
+	if runtime.GOOS == "windows" {
+		// Windows can't rename a folder with a file open in it. Should a
+		// leftoff take the lock in this moment, the rename fails and the
+		// old folder simply stays in use.
+		lock.Unlock()
+	}
 	err = os.Rename(legacy, dir)
 	lock.Unlock()
 	if err != nil {

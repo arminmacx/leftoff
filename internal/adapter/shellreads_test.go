@@ -4,10 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
 func TestShellReads(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("written with Unix paths and bash quoting; Windows paths are tested separately")
+	}
 	dir := t.TempDir()
 	for _, f := range []string{"notes.txt", "a.go", "b.go", "my file.md", "script.sed", "in.txt", "sub/b.go"} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o700); err != nil {
@@ -90,6 +94,9 @@ func TestShellReads(t *testing.T) {
 }
 
 func TestShellReadsCap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("written with Unix paths and bash quoting; Windows paths are tested separately")
+	}
 	dir := t.TempDir()
 	cmd := "cat"
 	for i := 0; i < MaxShellReads+5; i++ {

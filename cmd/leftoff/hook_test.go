@@ -21,9 +21,11 @@ func runHookWith(t *testing.T, dir, event, payload string) string {
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
 
 	in, _ := os.CreateTemp(t.TempDir(), "in")
+	defer in.Close() // Windows can\'t delete an open file
 	in.WriteString(payload)
 	in.Seek(0, 0)
 	out, _ := os.CreateTemp(t.TempDir(), "out")
+	defer out.Close()
 	oldIn, oldOut := os.Stdin, os.Stdout
 	os.Stdin, os.Stdout = in, out
 	defer func() { os.Stdin, os.Stdout = oldIn, oldOut }()
@@ -66,6 +68,7 @@ func TestUnreadableSettingsRecordNothing(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("LEFTOFF_ADDR", strings.TrimPrefix(srv.URL, "http://"))
 	in, _ := os.CreateTemp(t.TempDir(), "in")
+	defer in.Close() // Windows can\'t delete an open file
 	in.WriteString(`{"session_id":"s","cwd":"/home/u/app","prompt":"anything"}`)
 	in.Seek(0, 0)
 	old := os.Stdin
@@ -87,6 +90,7 @@ func TestPrivateSubfolderViaCwd(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("LEFTOFF_ADDR", strings.TrimPrefix(srv.URL, "http://"))
 	in, _ := os.CreateTemp(t.TempDir(), "in")
+	defer in.Close() // Windows can\'t delete an open file
 	in.WriteString(`{"session_id":"s","cwd":"/home/u/mono/client-secret","prompt":"client data"}`)
 	in.Seek(0, 0)
 	old := os.Stdin

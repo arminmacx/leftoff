@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ func TestChangedSeesNewFoldersRenamesAndOddNames(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	dir := t.TempDir()
+	dir, _ := filepath.EvalSymlinks(t.TempDir()) // the long name on Windows (git reports it, not C:\\Users\\RUNNER~1)
 	git := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -30,7 +31,7 @@ func TestChangedSeesNewFoldersRenamesAndOddNames(t *testing.T) {
 
 	os.MkdirAll(filepath.Join(dir, "internal", "foo"), 0o700)
 	os.WriteFile(filepath.Join(dir, "internal", "foo", "a.go"), []byte("package foo"), 0o600)
-	os.WriteFile(filepath.Join(dir, "résumé \"x\".txt"), []byte("x"), 0o600)
+	os.WriteFile(filepath.Join(dir, oddName), []byte("x"), 0o600)
 	git("mv", "old.txt", "new.txt")
 
 	var got []string
@@ -39,7 +40,7 @@ func TestChangedSeesNewFoldersRenamesAndOddNames(t *testing.T) {
 		got = append(got, filepath.ToSlash(rel))
 	}
 	sort.Strings(got)
-	want := []string{"internal/foo/a.go", "new.txt", "résumé \"x\".txt"}
+	want := []string{"internal/foo/a.go", "new.txt", oddName}
 	if len(got) != len(want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -119,13 +120,22 @@ func TestCommitsIgnoreOutputSettings(t *testing.T) {
 	git("config", "diff.relative", "true") // would print paths relative to the subfolder and drop the rest
 	os.MkdirAll(filepath.Join(dir, "sub"), 0o700)
 	os.WriteFile(filepath.Join(dir, "sub", "b"), []byte("x"), 0o600)
-	os.WriteFile(filepath.Join(dir, " spaced name "), []byte("x"), 0o600)
+	os.WriteFile(filepath.Join(dir, spacedName), []byte("x"), 0o600)
 	git("add", ".")
 	git("commit", "-qm", "two files")
 	got := Commits(filepath.Join(dir, "sub"), time.Time{}, 5)
 	root, _ := filepath.EvalSymlinks(dir)
 	if len(got) != 1 || len(got[0].Files) != 2 ||
-		got[0].Files[0] != filepath.ToSlash(filepath.Join(root, " spaced name ")) || got[0].Files[1] != filepath.ToSlash(filepath.Join(root, "sub", "b")) {
+		got[0].Files[0] != filepath.ToSlash(filepath.Join(root, spacedName)) || got[0].Files[1] != filepath.ToSlash(filepath.Join(root, "sub", "b")) {
 		t.Fatalf("files: %+v", got)
 	}
 }
+
+// Odd but legal file names: Windows allows neither " in a name nor a
+// trailing space, so it gets its own.
+var oddName, spacedName = func() (string, string) {
+	if runtime.GOOS == "windows" {
+		return "résumé (x).txt", " spaced name"
+	}
+	return "résumé \"x\".txt", " spaced name "
+}()

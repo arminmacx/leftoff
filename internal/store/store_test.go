@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -213,6 +214,9 @@ func TestCorruptWithoutSnapshotStartsFreshAndKeepsDamagedFile(t *testing.T) {
 func TestUnreadableDatabaseIsNotTouched(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores Unix file permissions (chmod)")
 	}
 	dir := testDir(t)
 	s := openTest(t, dir)
