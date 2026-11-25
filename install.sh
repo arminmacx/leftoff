@@ -1,0 +1,82 @@
+#!/bin/sh
+# leftoff installer for macOS and Linux.
+#   curl -fsSL https://raw.githubusercontent.com/arminmacx/leftoff-mem/main/install.sh | sh
+# Downloads the right build from the latest GitHub Release, checks it
+# against the published checksums, puts it in ~/.local/bin (or $LEFTOFF_BIN)
+# and starts `leftoff install`, which asks a few questions.
+# LEFTOFF_VERSION=v1.2.3 picks a release; LEFTOFF_BASE_URL a mirror.
+set -eu
+
+repo="arminmacx/leftoff-mem"
+bin_dir="${LEFTOFF_BIN:-$HOME/.local/bin}"
+if [ -n "${LEFTOFF_BASE_URL:-}" ]; then
+  base="$LEFTOFF_BASE_URL"
+elif [ -n "${LEFTOFF_VERSION:-}" ]; then
+  base="https://github.com/$repo/releases/download/$LEFTOFF_VERSION"
+else
+  base="https://github.com/$repo/releases/latest/download"
+fi
+
+fail() { echo "leftoff install: $*" >&2; exit 1; }
+
+case "$(uname -s)" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) fail "this script is for macOS and Linux; on Windows use install.ps1 (see the README)" ;;
+esac
+case "$(uname -m)" in
+  x86_64 | amd64) arch=amd64 ;;
+  arm64 | aarch64) arch=arm64 ;;
+  *) fail "no build for this processor ($(uname -m)) yet" ;;
+esac
+
+if command -v curl >/dev/null 2>&1; then
+  get() { curl -fsSL "$1" -o "$2"; }
+elif command -v wget >/dev/null 2>&1; then
+  get() { wget -q "$1" -O "$2"; }
+else
+  fail "needs curl or wget"
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  sum() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+  sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else
+  fail "needs sha256sum or shasum to check the download"
+fi
+
+name="leftoff_${os}_${arch}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "Downloading leftoff for $os/$arch…"
+get "$base/$name.tar.gz" "$tmp/$name.tar.gz" || fail "download failed ($base/$name.tar.gz)"
+get "$base/SHA256SUMS" "$tmp/SHA256SUMS" || fail "download failed ($base/SHA256SUMS)"
+want="$(grep " $name.tar.gz\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)"
+[ -n "$want" ] || fail "the checksum file doesn't list $name.tar.gz"
+[ "$(sum "$tmp/$name.tar.gz")" = "$want" ] || fail "the download doesn't match its checksum; nothing was installed"
+
+tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
+mkdir -p "$bin_dir"
+# Replace by rename, so a running leftoff keeps working until it restarts.
+cp "$tmp/$name/leftoff" "$bin_dir/leftoff.new"
+chmod 755 "$bin_dir/leftoff.new"
+mv "$bin_dir/leftoff.new" "$bin_dir/leftoff"
+echo "Installed $("$bin_dir/leftoff" version) in $bin_dir"
+
+case ":$PATH:" in
+  *":$bin_dir:"*) ;;
+  *) echo "Note: $bin_dir isn't on your PATH yet. Add this line to your shell's profile (~/.profile, ~/.zshrc):"
+     echo "  export PATH=\"$bin_dir:\$PATH\"" ;;
+esac
+
+if [ "${LEFTOFF_SKIP_SETUP:-}" = 1 ]; then
+  exit 0
+fi
+# Run piped from curl, this script's input is the download; the questions
+# need the terminal.
+if (exec </dev/tty) 2>/dev/null; then
+  "$bin_dir/leftoff" install </dev/tty
+else
+  echo "Now run: leftoff install"
+fi

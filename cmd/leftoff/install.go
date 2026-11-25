@@ -27,6 +27,7 @@ import (
 	"github.com/arminmacx/leftoff-mem/internal/remote"
 	"github.com/arminmacx/leftoff-mem/internal/settings"
 	"github.com/arminmacx/leftoff-mem/internal/store"
+	"golang.org/x/term"
 )
 
 // The server image and how the installer runs it (SPEC.md §3c, §4).
@@ -208,10 +209,9 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 	return nil
 }
 
-func stdinIsTerminal() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+// stdinIsTerminal reports whether a person can answer questions; a file
+// check isn't enough (/dev/null is a character device too).
+func stdinIsTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 func runCaptured(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dockerCheckTimeout)

@@ -251,3 +251,29 @@ func TestMoveMemoryOnceAndPrivate(t *testing.T) {
 }
 
 func authDigest(s string) string { return auth.Digest(s) }
+
+func TestConnectedToolsFollowsTheConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("COPILOT_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PATH", t.TempDir()) // never run the real claude CLI from a test
+	dir := t.TempDir()
+	if got := connectedTools(dir); len(got) != 0 {
+		t.Fatalf("nothing connected yet: %v", got)
+	}
+	if err := connectCommand(dir, true, []string{"claude-code", "-no-mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	got := connectedTools(dir)
+	if len(got) != 1 || got[0].id != "claude-code" {
+		t.Fatalf("after connecting Claude Code: %v", got)
+	}
+	if err := disconnectCommand(dir, []string{"claude-code"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := connectedTools(dir); len(got) != 0 {
+		t.Fatalf("after disconnecting: %v", got)
+	}
+}

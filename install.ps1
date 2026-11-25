@@ -1,0 +1,49 @@
+# leftoff installer for Windows (PowerShell).
+#   irm https://raw.githubusercontent.com/arminmacx/leftoff-mem/main/install.ps1 | iex
+# Downloads the right build from the latest GitHub Release, checks it
+# against the published checksums, puts it in %LOCALAPPDATA%\Programs\leftoff,
+# adds that folder to your PATH and starts `leftoff install`.
+# $env:LEFTOFF_VERSION = 'v1.2.3' picks a release; $env:LEFTOFF_BASE_URL a mirror.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$repo = 'arminmacx/leftoff-mem'
+if ($env:LEFTOFF_BASE_URL) { $base = $env:LEFTOFF_BASE_URL }
+elseif ($env:LEFTOFF_VERSION) { $base = "https://github.com/$repo/releases/download/$($env:LEFTOFF_VERSION)" }
+else { $base = "https://github.com/$repo/releases/latest/download" }
+
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+$name = "leftoff_windows_$arch"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("leftoff-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+  Write-Host "Downloading leftoff for windows/$arch..."
+  Invoke-WebRequest "$base/$name.zip" -OutFile "$tmp\$name.zip" -UseBasicParsing
+  Invoke-WebRequest "$base/SHA256SUMS" -OutFile "$tmp\SHA256SUMS" -UseBasicParsing
+  $line = Get-Content "$tmp\SHA256SUMS" | Where-Object { $_ -match "\s$([regex]::Escape("$name.zip"))$" } | Select-Object -First 1
+  if (-not $line) { throw "the checksum file doesn't list $name.zip" }
+  $want = ($line -split '\s+')[0].ToLower()
+  $got = (Get-FileHash "$tmp\$name.zip" -Algorithm SHA256).Hash.ToLower()
+  if ($got -ne $want) { throw "the download doesn't match its checksum; nothing was installed" }
+
+  Expand-Archive "$tmp\$name.zip" -DestinationPath $tmp
+  $dest = Join-Path $env:LOCALAPPDATA 'Programs\leftoff'
+  New-Item -ItemType Directory -Force -Path $dest | Out-Null
+  # A running leftoff.exe can't be overwritten, but it can be renamed; old
+  # copies still in use are cleaned up on a later run.
+  Get-ChildItem "$dest\leftoff.old-*.exe" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+  if (Test-Path "$dest\leftoff.exe") { Move-Item "$dest\leftoff.exe" ("$dest\leftoff.old-" + [guid]::NewGuid() + ".exe") }
+  Copy-Item "$tmp\$name\leftoff.exe" "$dest\leftoff.exe"
+
+  $userPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
+  if (-not ($userPath -split ';' | Where-Object { $_ -eq $dest })) {
+    $newPath = if ($userPath) { $userPath.TrimEnd(';') + ";$dest" } else { $dest }
+    [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+    $env:Path += ";$dest"
+    Write-Host "Added $dest to your PATH (new terminals will find leftoff)."
+  }
+  Write-Host ("Installed " + (& "$dest\leftoff.exe" version) + " in $dest")
+} finally {
+  Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($env:LEFTOFF_SKIP_SETUP -ne '1') { & "$dest\leftoff.exe" install }
