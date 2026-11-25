@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,5 +116,37 @@ func TestResetAdminNeedsADatabase(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("reset left files behind: %v", entries)
+	}
+}
+
+func TestImportKeepsRuleKeysAndCounts(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	notes := []ExportNote{
+		{Note: Note{ID: 1, Project: "/w/app", Tool: "claude-code", Type: "commit", Title: "Add cache", Source: "rule:commit", Confidence: 1, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)}, RuleKey: "commit:abc123"},
+		{Note: Note{ID: 2, Project: "/w/app", Tool: "claude-code", Type: "note", Title: strings.Repeat("long ", 30), Source: "explicit", Confidence: 1}},
+		{Note: Note{ID: 3, Project: "/w/app", Tool: "claude-code", Type: "nonsense", Title: "x", Source: "explicit", Confidence: 1}},
+		{Note: Note{ID: 4, Project: "/w/secret", Tool: "claude-code", Type: "note", Title: "y", Source: "explicit", Confidence: 1}},
+	}
+	private := func(p string) bool { return p == "/w/secret" }
+	res, err := s.ImportNotes(ctx, LocalUserID, "c1", notes, private)
+	if err != nil || res != (ImportResult{Imported: 2, Invalid: 1, Private: 1}) {
+		t.Fatalf("first import: %+v %v", res, err)
+	}
+	var key string
+	var created int64
+	s.db.QueryRow(`SELECT rule_key, created_at FROM notes WHERE title = 'Add cache'`).Scan(&key, &created)
+	if key != "commit:abc123" || created != now.Add(-time.Hour).UnixMilli() {
+		t.Fatalf("rule key %q, created %d", key, created)
+	}
+	// Again from the same computer: nothing new.
+	if res, _ := s.ImportNotes(ctx, LocalUserID, "c1", notes[:2], private); res.Already != 2 || res.Imported != 0 {
+		t.Fatalf("again: %+v", res)
+	}
+	// The same fact from another computer (same commit) isn't duplicated.
+	if res, _ := s.ImportNotes(ctx, LocalUserID, "c2", notes[:1], private); res.Already != 1 {
+		t.Fatalf("same fact elsewhere: %+v", res)
 	}
 }

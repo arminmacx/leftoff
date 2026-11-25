@@ -79,6 +79,7 @@ var (
 		"GET /api/v1/notes": true, "GET /api/v1/notes/{id}": true, "POST /api/v1/notes": true,
 		"GET /api/v1/meaning":  true,
 		"GET /api/v1/settings": true, // devices apply the server's private folders before sending
+		"POST /api/v1/import":  true, // moving a computer's earlier notes here (installer)
 	}
 )
 
@@ -97,6 +98,7 @@ func (srv *Server) serverRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/devices/pairing", srv.newPairing)
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", srv.removeDevice)
 	mux.HandleFunc("POST /api/v1/batches", srv.batches)
+	mux.HandleFunc("POST /api/v1/import", srv.importNotes)
 }
 
 // serverGuard lets a request through if its route is public, it carries a
@@ -701,4 +703,51 @@ func (srv *Server) batches(w http.ResponseWriter, r *http.Request) {
 		notes = []int64{}
 	}
 	writeJSON(w, http.StatusOK, batchOut{Name: in.Name, AlreadyDone: res.AlreadyDone, Events: res.Events, Skipped: res.Skipped, Notes: notes})
+}
+
+type importIn struct {
+	Computer string             `json:"computer"`
+	Notes    []store.ExportNote `json:"notes"`
+}
+
+// importNotes: POST /api/v1/import. A paired computer sends the notes from
+// its own database (installer, SPEC.md §4 step 6), named by its permanent
+// computer ID so each is stored once; the server's private folders are
+// left out.
+func (srv *Server) importNotes(w http.ResponseWriter, r *http.Request) {
+	if _, ok := r.Context().Value(deviceKey).(int64); !ok {
+		writeError(w, http.StatusForbidden, "only a paired computer can send its notes")
+		return
+	}
+	var in importIn
+	if !decodeLimit(w, r, &in, MaxBatchBytes) {
+		return
+	}
+	if !validComputerID(in.Computer) {
+		writeError(w, http.StatusBadRequest, "computer must be the computer's ID (32 hex characters)")
+		return
+	}
+	prefs, err := settings.Load(srv.store.Dir())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "the server's settings can't be read, so nothing is stored yet")
+		return
+	}
+	res, err := srv.store.ImportNotes(r.Context(), store.LocalUserID, in.Computer, in.Notes, prefs.IsIgnored)
+	if err != nil {
+		srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func validComputerID(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }

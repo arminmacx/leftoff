@@ -199,6 +199,20 @@ CREATE TRIGGER devices_seq_revoke AFTER UPDATE OF revoked_at, name ON devices BE
 	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
 END;
 `,
+	// 8: notes moved here from a computer's own database (installer), by
+	// "<computer id>:<its note id>", so each is stored once however often
+	// the computer pairs again. A note deleted here stays deleted.
+	`
+CREATE TABLE imported_notes (
+	user_id INTEGER NOT NULL REFERENCES users(id),
+	source  TEXT    NOT NULL,
+	note_id INTEGER NOT NULL,
+	PRIMARY KEY (user_id, source)
+) WITHOUT ROWID;
+CREATE TRIGGER imported_notes_seq AFTER INSERT ON imported_notes BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
+END;
+`,
 }
 
 // SchemaVersion is the version this build writes.

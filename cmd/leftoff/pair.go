@@ -29,6 +29,12 @@ func pairCommand(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	return pairWith(dir, codeText, device)
+}
+
+// pairWith pairs this computer using a pasted code (also the installer's
+// pairing step); an empty device name means the host name.
+func pairWith(dir, codeText, device string) error {
 	code, err := pairing.Decode(codeText)
 	if err != nil {
 		return err

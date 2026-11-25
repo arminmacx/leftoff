@@ -6,6 +6,8 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/arminmacx/leftoff-mem/internal/event"
@@ -332,4 +335,36 @@ func Pair(ctx context.Context, code pairing.Code, device string) (cfg Config, ad
 	}
 	return Config{URL: code.URL, Fingerprint: code.Fingerprint, DeviceKey: out.DeviceKey, DeviceID: out.DeviceID,
 		Device: device, PairedAt: time.Now().UTC()}, out.Admin, nil
+}
+
+// ImportNotes sends notes from this computer's own database to the server
+// (at most store.MaxImportNotes at a time); computer is ComputerID, so each
+// note is stored there once.
+func (c *Client) ImportNotes(ctx context.Context, computer string, notes []store.ExportNote) (store.ImportResult, error) {
+	var out store.ImportResult
+	err := c.post(ctx, "/api/v1/import", map[string]any{"computer": computer, "notes": notes}, &out, c.cfg.DeviceKey)
+	return out, err
+}
+
+// ComputerIDFile holds this computer's permanent random ID in the data folder.
+const ComputerIDFile = "computer-id"
+
+// ComputerID returns this computer's permanent ID (32 hex characters),
+// making it the first time. Unlike a device key it survives pairing again.
+func ComputerID(dataDir string) (string, error) {
+	path := filepath.Join(dataDir, ComputerIDFile)
+	if b, err := os.ReadFile(path); err == nil {
+		if id := strings.TrimSpace(string(b)); len(id) == 32 {
+			return id, nil
+		}
+	}
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(buf)
+	if err := os.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return id, nil
 }

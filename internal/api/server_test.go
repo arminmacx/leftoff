@@ -129,6 +129,14 @@ func TestServerModeFlow(t *testing.T) {
 		t.Fatalf("bad batch name: %d", w.Code)
 	}
 
+	// Only a paired computer may send its earlier notes.
+	if w := do(t, h, "POST", "/api/v1/import", `{"computer":"0123456789abcdef0123456789abcdef","notes":[]}`, bearer(key)); w.Code != 200 {
+		t.Fatalf("device import: %d %s", w.Code, w.Body)
+	}
+	if w := do(t, h, "POST", "/api/v1/import", `{"computer":"short","notes":[]}`, bearer(key)); w.Code != 400 {
+		t.Fatalf("bad computer id: %d", w.Code)
+	}
+
 	// Login: wrong passwords are throttled per client address.
 	for i := 0; i < LoginFreeFailures; i++ {
 		if w := do(t, h, "POST", "/api/v1/login", `{"user":"admin","password":"wrong-password-here"}`, from("10.0.0.9")); w.Code != 401 {
@@ -148,6 +156,10 @@ func TestServerModeFlow(t *testing.T) {
 	cookie := sessionCookie(t, w)
 	if w := do(t, h, "GET", "/api/v1/projects", "", withCookie(cookie)); w.Code != 200 || !strings.Contains(w.Body.String(), "/w/app") || strings.Contains(w.Body.String(), "/w/secret") {
 		t.Fatalf("projects as admin: %d %s", w.Code, w.Body)
+	}
+
+	if w := do(t, h, "POST", "/api/v1/import", `{"computer":"0123456789abcdef0123456789abcdef","notes":[]}`, withCookie(cookie)); w.Code != 403 {
+		t.Fatalf("admin import: %d", w.Code)
 	}
 
 	// A cross-site page can't use the admin's cookie.

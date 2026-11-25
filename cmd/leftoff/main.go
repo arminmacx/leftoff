@@ -53,6 +53,7 @@ const (
 const usage = `leftoff — memory for AI coding tools
 
 Usage:
+  leftoff install                     set leftoff up: local or with a server, and connect your AI tools
   leftoff serve [-addr host:port]     run the local memory service (started automatically by hooks)
   leftoff serve -server [-addr :port] run the LAN server (HTTPS, admin login, device keys; port 47475)
   leftoff server reset-admin          on the server machine: new admin password and recovery code
@@ -119,6 +120,8 @@ func run(args []string, logger *slog.Logger) error {
 		return serve(dir, *dataDir != "" || os.Getenv(paths.EnvDataDir) != "", rest[1:], logger)
 	case "db":
 		return dbCommand(dir, rest[1:], logger)
+	case "install":
+		return installCommand(dir, *dataDir != "" || os.Getenv(paths.EnvDataDir) != "", rest[1:])
 	case "pair":
 		return pairCommand(dir, rest[1:])
 	case "unpair":
