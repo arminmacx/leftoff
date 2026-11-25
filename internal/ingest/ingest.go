@@ -12,16 +12,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
-	"github.com/arminmacx/leftoff-mem/internal/deps"
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
-	"github.com/arminmacx/leftoff-mem/internal/settings"
-	"github.com/arminmacx/leftoff-mem/internal/spool"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/deps"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/gitinfo"
+	"github.com/arminmacx/leftoff/internal/remote"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/spool"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // Every is how often the spool is checked for new events.

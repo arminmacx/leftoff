@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
-	"github.com/arminmacx/leftoff-mem/internal/helper"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
+	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/helper"
+	"github.com/arminmacx/leftoff/internal/remote"
 )
 
 // connectedTools lists the tools whose config has leftoff in it.

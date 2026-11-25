@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/remote"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/remote"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // relayReads are the local routes a paired computer forwards to the server:

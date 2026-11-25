@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/embed"
-	"github.com/arminmacx/leftoff-mem/internal/settings"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/embed"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 const (

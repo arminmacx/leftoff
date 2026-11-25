@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 // Payloads below are trimmed copies of what Claude Code 2.1.330 sent to a

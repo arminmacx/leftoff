@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/helper"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
+	"github.com/arminmacx/leftoff/internal/helper"
+	"github.com/arminmacx/leftoff/internal/remote"
 )
 
 // uiStartWait is how long "leftoff ui" waits for the helper to start.

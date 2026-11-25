@@ -13,8 +13,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 func newDashboard(t *testing.T) (http.Handler, *store.Store) {

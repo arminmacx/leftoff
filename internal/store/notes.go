@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/arminmacx/leftoff-mem/internal/summary"
+	"github.com/arminmacx/leftoff/internal/summary"
 )
 
 // Limits on note fields (SPEC.md §6.3).

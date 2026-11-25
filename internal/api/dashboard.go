@@ -7,16 +7,16 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
-	"github.com/arminmacx/leftoff-mem/internal/embed"
-	"github.com/arminmacx/leftoff-mem/internal/filedesc"
-	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
-	"github.com/arminmacx/leftoff-mem/internal/meaning"
-	"github.com/arminmacx/leftoff-mem/internal/settings"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/embed"
+	"github.com/arminmacx/leftoff/internal/filedesc"
+	"github.com/arminmacx/leftoff/internal/gitinfo"
+	"github.com/arminmacx/leftoff/internal/meaning"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // charsPerToken estimates tokens for the preview (about 4 characters each).

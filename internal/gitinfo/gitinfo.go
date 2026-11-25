@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 // Timeout bounds every git call; a slow or huge repo must not delay a session start.

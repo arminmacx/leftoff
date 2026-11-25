@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/filedesc"
-	"github.com/arminmacx/leftoff-mem/internal/gitinfo"
-	"github.com/arminmacx/leftoff-mem/internal/meaning"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/filedesc"
+	"github.com/arminmacx/leftoff/internal/gitinfo"
+	"github.com/arminmacx/leftoff/internal/meaning"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // MaxBodyBytes caps request bodies.

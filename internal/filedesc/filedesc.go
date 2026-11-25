@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/arminmacx/leftoff-mem/internal/summary"
+	"github.com/arminmacx/leftoff/internal/summary"
 )
 
 // Limits.

@@ -12,11 +12,11 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"github.com/arminmacx/leftoff-mem/internal/api"
-	"github.com/arminmacx/leftoff-mem/internal/ingest"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
-	"github.com/arminmacx/leftoff-mem/internal/spool"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/api"
+	"github.com/arminmacx/leftoff/internal/ingest"
+	"github.com/arminmacx/leftoff/internal/remote"
+	"github.com/arminmacx/leftoff/internal/spool"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // serveDevice runs the helper on a computer paired with a server

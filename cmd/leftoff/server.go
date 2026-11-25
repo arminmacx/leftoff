@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/arminmacx/leftoff-mem/internal/auth"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/auth"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // serverCommand runs `leftoff server <sub>`.

@@ -4,9 +4,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/privacy"
-	"github.com/arminmacx/leftoff-mem/internal/summary"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/privacy"
+	"github.com/arminmacx/leftoff/internal/summary"
 )
 
 // Commit notes (SPEC.md §5.3h).

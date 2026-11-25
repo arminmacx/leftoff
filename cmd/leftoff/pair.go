@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/helper"
-	"github.com/arminmacx/leftoff-mem/internal/pairing"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
+	"github.com/arminmacx/leftoff/internal/helper"
+	"github.com/arminmacx/leftoff/internal/pairing"
+	"github.com/arminmacx/leftoff/internal/remote"
 )
 
 // pairTimeout covers connecting to the server and pairing;

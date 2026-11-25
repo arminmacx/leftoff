@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/summary"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/summary"
 )
 
 // Resume card limits (SPEC.md §9.1). About 4 characters per token, so the

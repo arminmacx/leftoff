@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/arminmacx/leftoff-mem/internal/summary"
+	"github.com/arminmacx/leftoff/internal/summary"
 )
 
 // Moving a computer's memory to a server (SPEC.md §4 step 6).

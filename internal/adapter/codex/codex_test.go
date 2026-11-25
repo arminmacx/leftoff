@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter"
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/adapter"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 // Payloads below are shaped exactly like ones recorded from Codex CLI

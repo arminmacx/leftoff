@@ -1,4 +1,4 @@
-// Command leftoff is the leftoff-mem memory service and its tools.
+// Command leftoff is the leftoff memory service and its tools.
 package main
 
 import (
@@ -17,16 +17,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/api"
-	"github.com/arminmacx/leftoff-mem/internal/helper"
-	"github.com/arminmacx/leftoff-mem/internal/ingest"
-	"github.com/arminmacx/leftoff-mem/internal/meaning"
-	"github.com/arminmacx/leftoff-mem/internal/paths"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
-	"github.com/arminmacx/leftoff-mem/internal/spool"
-	"github.com/arminmacx/leftoff-mem/internal/store"
-	"github.com/arminmacx/leftoff-mem/internal/tlscert"
-	"github.com/arminmacx/leftoff-mem/web"
+	"github.com/arminmacx/leftoff/internal/api"
+	"github.com/arminmacx/leftoff/internal/helper"
+	"github.com/arminmacx/leftoff/internal/ingest"
+	"github.com/arminmacx/leftoff/internal/meaning"
+	"github.com/arminmacx/leftoff/internal/paths"
+	"github.com/arminmacx/leftoff/internal/remote"
+	"github.com/arminmacx/leftoff/internal/spool"
+	"github.com/arminmacx/leftoff/internal/store"
+	"github.com/arminmacx/leftoff/internal/tlscert"
+	"github.com/arminmacx/leftoff/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 func TestParseAddedLines(t *testing.T) {

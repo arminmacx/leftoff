@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 // Call is one hook invocation, translated.

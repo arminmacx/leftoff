@@ -21,10 +21,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/pairing"
-	"github.com/arminmacx/leftoff-mem/internal/store"
-	"github.com/arminmacx/leftoff-mem/internal/tlscert"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/pairing"
+	"github.com/arminmacx/leftoff/internal/store"
+	"github.com/arminmacx/leftoff/internal/tlscert"
 )
 
 // FileName is the pairing saved in the data folder.

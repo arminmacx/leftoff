@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
 )
 
 // connectCopilot writes leftoff's own hooks file into Copilot CLI's hooks

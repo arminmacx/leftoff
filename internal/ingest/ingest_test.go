@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/settings"
-	"github.com/arminmacx/leftoff-mem/internal/spool"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/spool"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

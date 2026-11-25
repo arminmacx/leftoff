@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/client"
+	"github.com/arminmacx/leftoff/internal/client"
 )
 
 // Timings.

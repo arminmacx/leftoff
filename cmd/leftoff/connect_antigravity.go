@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
 )
 
 // connectAntigravity adds leftoff's named entry to agy's hooks file

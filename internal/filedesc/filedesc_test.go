@@ -16,7 +16,7 @@ func TestDescribe(t *testing.T) {
 		"one.js":           {"/* Small helpers for dates */\nexport {}\n", "Small helpers for dates"},
 		"tool.py":          {"#!/usr/bin/env python3\n\"\"\"Import CSV files into the database.\n\nLonger text.\n\"\"\"\nimport os\n", "Import CSV files into the database."},
 		"run.sh":           {"#!/bin/sh\n# Builds the release archives for every OS.\nset -e\n", "Builds the release archives for every OS."},
-		"README.md":        {"<p align=center>logo</p>\n\n# leftoff-mem\n\nText\n", "leftoff-mem"},
+		"README.md":        {"<p align=center>logo</p>\n\n# leftoff\n\nText\n", "leftoff"},
 		"plain.go":         {"package main\n\nfunc main() {}\n", ""},
 		"data.bin":         {"\x00\x01", ""},
 		"Dockerfile":       {"# Image for the server.\nFROM alpine\n", "Image for the server."},

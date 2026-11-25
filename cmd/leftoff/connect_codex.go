@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
 )
 
 // codexSessionEndTimeoutSec: Codex allows SessionEnd hooks at most 3 s.

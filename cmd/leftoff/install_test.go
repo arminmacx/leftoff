@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arminmacx/leftoff-mem/internal/api"
-	"github.com/arminmacx/leftoff-mem/internal/auth"
-	"github.com/arminmacx/leftoff-mem/internal/pairing"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
-	"github.com/arminmacx/leftoff-mem/internal/settings"
-	"github.com/arminmacx/leftoff-mem/internal/store"
-	"github.com/arminmacx/leftoff-mem/internal/tlscert"
+	"github.com/arminmacx/leftoff/internal/api"
+	"github.com/arminmacx/leftoff/internal/auth"
+	"github.com/arminmacx/leftoff/internal/pairing"
+	"github.com/arminmacx/leftoff/internal/remote"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/store"
+	"github.com/arminmacx/leftoff/internal/tlscert"
 )
 
 // testInstaller answers with the given lines and records commands.

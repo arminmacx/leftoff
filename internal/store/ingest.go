@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/privacy"
-	"github.com/arminmacx/leftoff-mem/internal/summary"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/privacy"
+	"github.com/arminmacx/leftoff/internal/summary"
 )
 
 // Limits for notes made by rules.

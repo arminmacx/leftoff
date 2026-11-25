@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 func TestMemoryGraph(t *testing.T) {

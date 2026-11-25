@@ -5,18 +5,37 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/gofrs/flock"
 )
 
 // EnvDataDir overrides the data folder when set.
 const EnvDataDir = "LEFTOFF_DATA_DIR"
 
-const appDir = "leftoff-mem"
+const appDir = "leftoff"
+
+// legacyAppDir is the folder's name before leftoff-mem was renamed leftoff
+// (2026-11-25); an existing one is moved to the new name (see migrate).
+const legacyAppDir = "leftoff-mem"
+
+// lockFile is the data folder's lock (store.LockFileName); held while a
+// leftoff helper or server uses the folder.
+const lockFile = "leftoff.lock"
 
 // DataDir returns the folder that holds the database, snapshots and logs.
 func DataDir() (string, error) {
 	if d := os.Getenv(EnvDataDir); d != "" {
 		return d, nil
 	}
+	base, err := baseDir()
+	if err != nil {
+		return "", err
+	}
+	return migrate(filepath.Join(base, legacyAppDir), filepath.Join(base, appDir)), nil
+}
+
+// baseDir is the per-user folder applications keep their data in.
+func baseDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -24,15 +43,46 @@ func DataDir() (string, error) {
 	switch runtime.GOOS {
 	case "windows":
 		if d := os.Getenv("LOCALAPPDATA"); d != "" {
-			return filepath.Join(d, appDir), nil
+			return d, nil
 		}
-		return filepath.Join(home, "AppData", "Local", appDir), nil
+		return filepath.Join(home, "AppData", "Local"), nil
 	case "darwin":
-		return filepath.Join(home, "Library", "Application Support", appDir), nil
+		return filepath.Join(home, "Library", "Application Support"), nil
 	default:
 		if d := os.Getenv("XDG_DATA_HOME"); d != "" {
-			return filepath.Join(d, appDir), nil
+			return d, nil
 		}
-		return filepath.Join(home, ".local", "share", appDir), nil
+		return filepath.Join(home, ".local", "share"), nil
 	}
+}
+
+// migrate moves the data folder from its old name to the new one when that
+// is safe: the new folder doesn't exist yet and no leftoff uses the old one
+// (its lock is free). Otherwise it returns the folder in use, so a running
+// leftoff keeps working and a later start moves it.
+func migrate(legacy, dir string) string {
+	if _, err := os.Stat(dir); err == nil {
+		return dir
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		return dir // a new install
+	}
+	lock := flock.New(filepath.Join(legacy, lockFile))
+	ok, err := lock.TryLock()
+	if err != nil || !ok {
+		return legacy // in use right now
+	}
+	err = os.Rename(legacy, dir)
+	lock.Unlock()
+	if err != nil {
+		return legacy // e.g. a file still open on Windows: keep using the old name
+	}
+	// Programs started before the move (a memory-tool process of an open AI
+	// session) still use the old path; a link there keeps them on the same
+	// folder instead of starting an empty one. Not on Windows, where links
+	// need extra rights; best effort elsewhere.
+	if runtime.GOOS != "windows" {
+		_ = os.Symlink(dir, legacy)
+	}
+	return dir
 }

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 func newTestServer(t *testing.T) http.Handler {

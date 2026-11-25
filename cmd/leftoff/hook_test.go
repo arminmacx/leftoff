@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arminmacx/leftoff-mem/internal/settings"
+	"github.com/arminmacx/leftoff/internal/settings"
 )
 
 // runHookWith feeds payload to the hook as stdin and returns its stdout.

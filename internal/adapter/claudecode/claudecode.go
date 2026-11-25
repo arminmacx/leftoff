@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter"
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/privacy"
+	"github.com/arminmacx/leftoff/internal/adapter"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/privacy"
 )
 
 // Tool is this adapter's tool ID.

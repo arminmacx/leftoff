@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // maxErrorBody caps how much of an error response is read.

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
 )
 
 // Hook timeouts written into Claude Code's settings, in seconds (its unit).

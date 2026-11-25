@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
-	"github.com/arminmacx/leftoff-mem/internal/remote"
-	"github.com/arminmacx/leftoff-mem/internal/settings"
-	"github.com/arminmacx/leftoff-mem/internal/spool"
-	"github.com/arminmacx/leftoff-mem/internal/tlscert"
+	"github.com/arminmacx/leftoff/internal/event"
+	"github.com/arminmacx/leftoff/internal/remote"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/spool"
+	"github.com/arminmacx/leftoff/internal/tlscert"
 )
 
 // fakeServer answers POST /api/v1/batches with status and records what it got.

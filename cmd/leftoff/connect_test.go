@@ -2,9 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/antigravity"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/codex"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/adapter/antigravity"
+	"github.com/arminmacx/leftoff/internal/adapter/codex"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
 	"os"
 	"path/filepath"
 	"strings"

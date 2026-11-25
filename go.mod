@@ -1,4 +1,4 @@
-module github.com/arminmacx/leftoff-mem
+module github.com/arminmacx/leftoff
 
 go 1.26.0
 

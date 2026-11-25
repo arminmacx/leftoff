@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/arminmacx/leftoff-mem/internal/tlscert"
+	"github.com/arminmacx/leftoff/internal/tlscert"
 )
 
 // healthTimeout bounds `leftoff server health` (Docker's health check).

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 func TestExcerptStripsTitleOnlyAtWordBoundary(t *testing.T) {

@@ -11,12 +11,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/arminmacx/leftoff-mem/internal/adapter/claudecode"
-	"github.com/arminmacx/leftoff-mem/internal/adapter/copilot"
-	"github.com/arminmacx/leftoff-mem/internal/client"
-	"github.com/arminmacx/leftoff-mem/internal/current"
-	"github.com/arminmacx/leftoff-mem/internal/helper"
-	"github.com/arminmacx/leftoff-mem/internal/store"
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff/internal/adapter/copilot"
+	"github.com/arminmacx/leftoff/internal/client"
+	"github.com/arminmacx/leftoff/internal/current"
+	"github.com/arminmacx/leftoff/internal/helper"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // MCPCallTimeout bounds each tool call, helper start included.

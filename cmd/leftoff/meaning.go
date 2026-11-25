@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/client"
-	"github.com/arminmacx/leftoff-mem/internal/embed"
-	"github.com/arminmacx/leftoff-mem/internal/helper"
+	"github.com/arminmacx/leftoff/internal/client"
+	"github.com/arminmacx/leftoff/internal/embed"
+	"github.com/arminmacx/leftoff/internal/helper"
 )
 
 // meaningTimeout bounds the talk with the helper; a reload takes well under it.

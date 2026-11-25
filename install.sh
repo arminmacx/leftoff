@@ -1,13 +1,13 @@
 #!/bin/sh
 # leftoff installer for macOS and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/arminmacx/leftoff-mem/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/arminmacx/leftoff/main/install.sh | sh
 # Downloads the right build from the latest GitHub Release, checks it
 # against the published checksums, puts it in ~/.local/bin (or $LEFTOFF_BIN)
 # and starts `leftoff install`, which asks a few questions.
 # LEFTOFF_VERSION=v1.2.3 picks a release; LEFTOFF_BASE_URL a mirror.
 set -eu
 
-repo="arminmacx/leftoff-mem"
+repo="arminmacx/leftoff"
 bin_dir="${LEFTOFF_BIN:-$HOME/.local/bin}"
 if [ -n "${LEFTOFF_BASE_URL:-}" ]; then
   base="$LEFTOFF_BASE_URL"

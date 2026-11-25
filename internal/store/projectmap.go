@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arminmacx/leftoff-mem/internal/event"
+	"github.com/arminmacx/leftoff/internal/event"
 )
 
 // Project map limits and weights (SPEC.md §9.2). About 4 characters per

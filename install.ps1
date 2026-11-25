@@ -1,5 +1,5 @@
 # leftoff installer for Windows (PowerShell).
-#   irm https://raw.githubusercontent.com/arminmacx/leftoff-mem/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/arminmacx/leftoff/main/install.ps1 | iex
 # Downloads the right build from the latest GitHub Release, checks it
 # against the published checksums, puts it in %LOCALAPPDATA%\Programs\leftoff,
 # adds that folder to your PATH and starts `leftoff install`.
@@ -7,7 +7,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$repo = 'arminmacx/leftoff-mem'
+$repo = 'arminmacx/leftoff'
 if ($env:LEFTOFF_BASE_URL) { $base = $env:LEFTOFF_BASE_URL }
 elseif ($env:LEFTOFF_VERSION) { $base = "https://github.com/$repo/releases/download/$($env:LEFTOFF_VERSION)" }
 else { $base = "https://github.com/$repo/releases/latest/download" }
