@@ -36,9 +36,9 @@ func seed(t *testing.T, s *store.Store) {
 		return event.Event{Tool: tool, Session: sess, Project: "/p/app", Kind: kind, At: now.Add(time.Duration(mins) * time.Minute), Text: text}
 	}
 	if _, err := s.IngestBatch(context.Background(), store.LocalUserID, "b1", []event.Event{
-		ev("claude-code", "c1", event.UserPrompt, "add caching", 0),
+		ev("claude-code", "c1", event.UserPrompt, "add caching in front of the database", 0),
 		ev("claude-code", "c1", event.AssistantMessage, "Added a small LRU cache in front of the database.", 1),
-		ev("codex-cli", "x1", event.UserPrompt, "fix the build", 2),
+		ev("codex-cli", "x1", event.UserPrompt, "fix the build, the linker fails on CI", 2),
 		ev("codex-cli", "x1", event.AssistantMessage, "Fixed the build by pinning the linker version.", 3),
 	}, 0); err != nil {
 		t.Fatal(err)

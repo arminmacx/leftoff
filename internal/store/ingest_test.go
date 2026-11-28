@@ -610,3 +610,49 @@ func TestAnswerBecomesDecision(t *testing.T) {
 		t.Fatalf("search docker: %d results", len(res))
 	}
 }
+
+// A greeting is small talk; a short prompt whose turn did work or got a
+// long answer, a long prompt, and a turn the tool started still count.
+func TestSmallTalkTurnsAreNotNotes(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	b := newEvb("s1")
+	turn := func(id string, prompt string, work bool, reply string) []event.Event {
+		set := func(e *event.Event) { e.Turn = id }
+		kind := event.UserPrompt
+		if prompt == "" {
+			kind = event.TurnStart
+		}
+		out := []event.Event{b.e(kind, func(e *event.Event) { set(e); e.Text = prompt })}
+		if work {
+			out = append(out, b.e(event.ToolCall, func(e *event.Event) { set(e); e.Command = "go test ./..."; ok := true; e.OK = &ok }))
+		}
+		return append(out, b.e(event.AssistantMessage, func(e *event.Event) { set(e); e.Text = reply }))
+	}
+	var evs []event.Event
+	evs = append(evs, turn("t1", "hello", false, "Hi! This repo looks empty so far: no commits, and the working tree is clean. What would you like to work on?")...)
+	evs = append(evs, turn("t2", "run the tests", true, "All tests pass on main, including the new ingest tests.")...)
+	evs = append(evs, turn("t3", "Explain in two plain sentences what a README file is for.", false, "A README explains what a project is and how to use it.")...)
+	evs = append(evs, turn("t4", "", false, "The background build finished and every test passed.")...)
+	evs = append(evs, turn("t5", "explain the auth flow", false, "The login page posts to /session, which checks the password hash and sets a signed cookie. "+
+		"Every later request passes through the auth middleware, which reads that cookie, checks its signature and expiry, and loads the user before the handler runs.")...)
+	r := ingest(t, s, "b1", evs...)
+	if len(r.Notes) != 4 {
+		t.Fatalf("want 4 notes (not the greeting), got %v", r.Notes)
+	}
+	for _, id := range r.Notes {
+		if n, _ := s.GetNote(context.Background(), LocalUserID, id); strings.HasPrefix(n.Title, "Hi!") {
+			t.Fatalf("greeting kept: %+v", n)
+		}
+	}
+
+	// Without turn IDs the turn starts at the last prompt.
+	b2 := newEvb("s2")
+	r = ingest(t, s, "b2",
+		b2.e(event.UserPrompt, func(e *event.Event) { e.Text = "thanks!" }),
+		b2.e(event.AssistantMessage, func(e *event.Event) { e.Text = "You're welcome. Tell me when you want to continue with the release." }),
+	)
+	if len(r.Notes) != 0 {
+		t.Fatalf("thanks kept: %v", r.Notes)
+	}
+}

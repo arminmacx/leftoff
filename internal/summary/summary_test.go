@@ -34,3 +34,23 @@ func TestWorthyAndEditedTitle(t *testing.T) {
 		t.Errorf("EditedTitle = %q", got)
 	}
 }
+
+func TestSmallTalkReply(t *testing.T) {
+	if !SmallTalkReply("Hello! The repo is still empty, with no commits yet. What would you like to build or work on?") ||
+		SmallTalkReply(strings.Repeat("a", SmallTalkReplyRunes)) {
+		t.Fatal("reply length rule")
+	}
+}
+
+func TestSmallTalkPrompt(t *testing.T) {
+	for p, want := range map[string]bool{
+		"hello": true, " hi ": true, "thanks!": true, "": false, "   ": false,
+		"Explain in two plain sentences what a README file is for.": false,
+		strings.Repeat("a", SmallTalkPromptRunes-1):                 true,
+		strings.Repeat("a", SmallTalkPromptRunes):                   false,
+	} {
+		if got := SmallTalkPrompt(p); got != want {
+			t.Errorf("SmallTalkPrompt(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
