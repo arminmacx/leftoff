@@ -89,10 +89,10 @@ func Fingerprint(der []byte) string {
 // paired one. Either the server was set up again (new certificate), or a
 // program on this computer opens the connection to read it (antivirus
 // HTTPS scanning hands over its own copy of the certificate).
-type MismatchError struct{ Got, Want string }
+type MismatchError struct{ Got, Want, Issuer string }
 
 func (e *MismatchError) Error() string {
-	return fmt.Sprintf("tls: the server's certificate is not the paired one (fingerprint %s, expected %s)", e.Got, e.Want)
+	return fmt.Sprintf("tls: the server's certificate is not the paired one (fingerprint %s, issued by %q, expected %s)", e.Got, e.Issuer, e.Want)
 }
 
 // Pinned returns a TLS client config that accepts only the certificate with
@@ -108,7 +108,7 @@ func Pinned(fingerprint string) *tls.Config {
 				return errors.New("tls: the server sent no certificate")
 			}
 			if got := Fingerprint(cs.PeerCertificates[0].Raw); got != want {
-				return &MismatchError{Got: got, Want: want}
+				return &MismatchError{Got: got, Want: want, Issuer: cs.PeerCertificates[0].Issuer.String()}
 			}
 			return nil
 		},

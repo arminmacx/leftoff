@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -111,11 +110,13 @@ func transport(fingerprint string) *http.Transport {
 }
 
 func transportWith(fingerprint string, dial, handshake time.Duration) *http.Transport {
+	// The dialer connects, sends the preface and does the pinned handshake
+	// with its own timeouts (net/http then ignores TLSClientConfig and
+	// TLSHandshakeTimeout, so they aren't set).
+	d := &tlscert.PrefaceDialer{Fingerprint: fingerprint, Dial: dial, Handshake: handshake}
 	return &http.Transport{
 		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: dial}).DialContext,
-		TLSClientConfig:       tlscert.Pinned(fingerprint),
-		TLSHandshakeTimeout:   handshake,
+		DialTLSContext:        d.DialTLSContext,
 		ResponseHeaderTimeout: ResponseHeaderTimeout,
 		MaxIdleConnsPerHost:   MaxIdleConns,
 		IdleConnTimeout:       IdleConnTimeout,

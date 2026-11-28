@@ -295,7 +295,7 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 	}
 	if *serverMode {
 		apiServer.WithServerMode(fingerprint)
-		ln = tls.NewListener(ln, tlsConfig)
+		ln = tls.NewListener(tlscert.AcceptPreface(ln), tlsConfig)
 	}
 	httpServer := &http.Server{
 		Handler:           used.handler(apiServer.Handler()),
