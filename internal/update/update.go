@@ -42,6 +42,11 @@ const (
 	EnvBase = "LEFTOFF_UPDATE_BASE"
 )
 
+// ErrNoReleases: GitHub shows no leftoff release to this computer. That is
+// the case while the project isn't public (GitHub then answers 404 to
+// anyone not signed in), so whether a newer version is out is unknown.
+var ErrNoReleases = errors.New("GitHub shows no leftoff releases to this computer")
+
 // StateFile, in the data folder, holds the last check.
 const StateFile = "update.json"
 
@@ -124,6 +129,10 @@ func get(ctx context.Context, url, userAgent string) (*http.Response, error) {
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		resp.Body.Close()
+		return nil, fmt.Errorf("%w (%s answered %s)", ErrNoReleases, url, resp.Status)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()

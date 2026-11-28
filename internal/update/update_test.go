@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -120,5 +121,14 @@ func TestDownloadChecksAndUnpacks(t *testing.T) {
 			t.Fatalf("tampered download: %v", err)
 		}
 		srv.Close()
+	}
+}
+
+func TestHiddenReleases(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler()) // GitHub's answer for a private project
+	defer srv.Close()
+	t.Setenv(EnvBase, srv.URL)
+	if _, err := Latest(context.Background(), "0.21.0"); !errors.Is(err, ErrNoReleases) {
+		t.Fatalf("got %v", err)
 	}
 }

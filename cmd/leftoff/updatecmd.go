@@ -35,6 +35,10 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
 	defer cancel()
 	latest, err := update.Latest(ctx, version)
+	if errors.Is(err, update.ErrNoReleases) {
+		fmt.Printf("You have leftoff %s. GitHub doesn't show leftoff's releases to this computer yet (the project isn't public), so leftoff can't tell whether a newer version is out.\nNew versions are on https://github.com/%s/releases for people who can open it.\n", version, update.Repo)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("couldn't look for a newer leftoff: %w", err)
 	}
