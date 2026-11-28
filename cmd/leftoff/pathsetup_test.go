@@ -3,11 +3,15 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestProfilePathLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell startup files are written on macOS and Linux only")
+	}
 	home := t.TempDir()
 	dir := filepath.Join(home, ".local", "bin")
 	rc := filepath.Join(home, ".zshrc")
