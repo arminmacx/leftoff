@@ -145,7 +145,7 @@ func (in *ingestTx) apply(e event.Event) (ok bool, notes []int64, err error) {
 	}
 	// One path form everywhere, so the same file is never counted twice
 	// (Windows tools report backslashes, git reports slashes).
-	e.Path = filepath.ToSlash(e.Path)
+	e.Path = slashPath(e.Path)
 	if e.Kind == event.AssistantMessage {
 		// Agents link local files as [name](file:///abs/path#L2): keep the
 		// name, drop the address (it costs card tokens and says nothing new).
@@ -263,7 +263,7 @@ func (in *ingestTx) editedFiles(ref sessionRef, afterID, beforeID int64, turn st
 
 // RelativePath shows p relative to project when it is inside it.
 func RelativePath(project, p string) string {
-	pp := filepath.ToSlash(p)
+	pp := slashPath(p)
 	root := strings.TrimRight(project, "/") + "/"
 	if strings.HasPrefix(pp, root) {
 		return strings.TrimPrefix(pp, root)
@@ -290,15 +290,15 @@ func (in *ingestTx) addChangedFiles(ref sessionRef, e event.Event, eventID int64
 	// Without a turn ID, "already recorded in this turn" means after its prompt.
 	var promptID int64
 	if e.Turn == "" {
-		if err := in.tx.QueryRowContext(in.ctx, `SELECT coalesce(max(id), 0) FROM events WHERE session_id = ? AND kind = ? AND id < ?`,
-			ref.id, event.UserPrompt, eventID).Scan(&promptID); err != nil {
+		if err := in.tx.QueryRowContext(in.ctx, `SELECT coalesce(max(id), 0) FROM events WHERE session_id = ? AND kind IN (?, ?) AND id < ?`,
+			ref.id, event.UserPrompt, event.TurnStart, eventID).Scan(&promptID); err != nil {
 			return eventID, err
 		}
 	}
 	turnEnd := e.At.Add(changedSlack).UTC().UnixMilli()
 	added := 0
 	for _, c := range e.Changed {
-		p := filepath.ToSlash(c.Path)
+		p := slashPath(c.Path)
 		mod := c.ModTime.UTC().UnixMilli()
 		if mod < turnStart || mod > turnEnd || p == "" || len(p) > MaxProjectBytes {
 			continue
@@ -336,8 +336,8 @@ const changedSlack = 2 * time.Second
 // turnStart is the time of the prompt that began the turn ending at
 // eventID (0 if unknown).
 func (in *ingestTx) turnStart(ref sessionRef, e event.Event, eventID int64) (int64, error) {
-	q := `SELECT coalesce(max(at), 0) FROM events WHERE session_id = ? AND kind = ? AND id < ?`
-	args := []any{ref.id, event.UserPrompt, eventID}
+	q := `SELECT coalesce(max(at), 0) FROM events WHERE session_id = ? AND kind IN (?, ?) AND id < ?`
+	args := []any{ref.id, event.UserPrompt, event.TurnStart, eventID}
 	if e.Turn != "" {
 		q += ` AND turn = ?`
 		args = append(args, e.Turn)
@@ -352,8 +352,8 @@ func (in *ingestTx) turnNote(ref sessionRef, e event.Event, eventID, at int64) (
 	var afterID int64
 	if e.Turn == "" {
 		// No turn ID: the turn started at the last prompt before this message.
-		if err := in.tx.QueryRowContext(in.ctx, `SELECT coalesce(max(id), 0) FROM events WHERE session_id = ? AND kind = ? AND id < ?`,
-			ref.id, event.UserPrompt, eventID).Scan(&afterID); err != nil {
+		if err := in.tx.QueryRowContext(in.ctx, `SELECT coalesce(max(id), 0) FROM events WHERE session_id = ? AND kind IN (?, ?) AND id < ?`,
+			ref.id, event.UserPrompt, event.TurnStart, eventID).Scan(&afterID); err != nil {
 			return 0, err
 		}
 	}
@@ -577,14 +577,14 @@ func (in *ingestTx) newDependencies(ref sessionRef, e event.Event, eventID, at i
 	touched := map[string]bool{}
 	for _, c := range e.Changed {
 		if c.ModTime.UTC().UnixMilli() >= start {
-			touched[filepath.ToSlash(c.Path)] = true
+			touched[slashPath(c.Path)] = true
 		}
 	}
 	byManifest := map[string][]string{}
 	known := map[string]map[string]bool{} // manifest -> dependency names already noted
 	var order []string
 	for _, d := range e.Deps {
-		m := filepath.ToSlash(d.Manifest)
+		m := slashPath(d.Manifest)
 		if !touched[m] {
 			continue
 		}
@@ -605,8 +605,9 @@ func (in *ingestTx) newDependencies(ref sessionRef, e event.Event, eventID, at i
 	}
 	// The reason for a dependency is often in the user's prompt, not the reply.
 	var prompt string
-	q := `SELECT text FROM events WHERE session_id = ? AND kind = ? AND id < ?`
-	args := []any{ref.id, event.UserPrompt, eventID}
+	// A turn the tool started itself has no prompt: its start has no text.
+	q := `SELECT text FROM events WHERE session_id = ? AND kind IN (?, ?) AND id < ?`
+	args := []any{ref.id, event.UserPrompt, event.TurnStart, eventID}
 	if e.Turn != "" {
 		q += ` AND turn = ?`
 		args = append(args, e.Turn)

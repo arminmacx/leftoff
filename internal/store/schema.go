@@ -213,6 +213,46 @@ CREATE TRIGGER imported_notes_seq AFTER INSERT ON imported_notes BEGIN
 	UPDATE meta SET value = value + 1 WHERE key = 'change_seq';
 END;
 `,
+	// 9: Windows project keys spelt like NormalizeProject now spells them
+	// ("C:/work/app"): a server on Linux had kept the backslashes, and the
+	// project's whole path as its name. Two spellings of one folder become
+	// one project. Tools report their folder already clean, so only the
+	// slashes and a trailing slash change here. Recorded file paths get the
+	// same slashes; notes keep the file names they were written with (the
+	// only server with Windows computers had no note with such a path). The background-task reports Claude Code had passed in as
+	// prompts become turn starts (adapter/claudecode).
+	`
+CREATE TEMP TABLE win_keys AS
+SELECT id, user_id, rtrim(replace(key, '\', '/'), '/') AS new_key FROM projects
+WHERE key GLOB '[A-Za-z]:[\/]*';
+CREATE TEMP TABLE win_moves AS
+SELECT w.id AS old_id, w.new_key, COALESCE(
+	(SELECT p.id FROM projects p WHERE p.user_id = w.user_id AND p.key = w.new_key),
+	(SELECT min(v.id) FROM win_keys v WHERE v.user_id = w.user_id AND v.new_key = w.new_key)) AS new_id
+FROM win_keys w;
+UPDATE notes SET project_id = (SELECT new_id FROM win_moves WHERE old_id = notes.project_id)
+WHERE project_id IN (SELECT old_id FROM win_moves WHERE new_id <> old_id);
+UPDATE sessions SET project_id = (SELECT new_id FROM win_moves WHERE old_id = sessions.project_id)
+WHERE project_id IN (SELECT old_id FROM win_moves WHERE new_id <> old_id);
+-- A rule writes each fact once per project (schema 4): keep the oldest.
+DELETE FROM notes WHERE rule_key <> ''
+  AND project_id IN (SELECT new_id FROM win_moves WHERE new_id <> old_id)
+  AND id NOT IN (SELECT min(id) FROM notes WHERE rule_key <> '' GROUP BY user_id, project_id, rule_key);
+UPDATE projects SET shared = 1 WHERE shared = 0 AND id IN
+	(SELECT m.new_id FROM win_moves m JOIN projects o ON o.id = m.old_id WHERE o.shared = 1);
+DELETE FROM projects WHERE id IN (SELECT old_id FROM win_moves WHERE new_id <> old_id);
+UPDATE projects SET
+	key  = (SELECT new_key FROM win_moves WHERE old_id = projects.id),
+	name = (SELECT substr(new_key, length(rtrim(new_key, replace(new_key, '/', ''))) + 1) FROM win_moves WHERE old_id = projects.id)
+WHERE id IN (SELECT old_id FROM win_moves WHERE new_id = old_id)
+  AND key IS NOT (SELECT new_key FROM win_moves WHERE old_id = projects.id);
+DROP TABLE win_moves;
+DROP TABLE win_keys;
+
+UPDATE events SET path = replace(path, '\', '/') WHERE path GLOB '[A-Za-z]:\*';
+UPDATE events SET kind = 'turn_start', text = ''
+WHERE kind = 'user_prompt' AND ltrim(text, ' ' || char(9, 10, 13)) LIKE '<task-notification>%';
+`,
 }
 
 // SchemaVersion is the version this build writes.

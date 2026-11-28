@@ -24,6 +24,12 @@ const Tool = "claude-code"
 // Hook event names this adapter handles, in the order they are registered.
 var Events = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd"}
 
+// TaskReportPrefix starts the "prompt" Claude Code passes to
+// UserPromptSubmit when a background task reports back; its docs say the
+// hook also runs on turns Claude Code starts itself, with no field to tell
+// them apart. Seen in real hook input from Claude Code 2.1.332.
+const TaskReportPrefix = "<task-notification>"
+
 // Limits applied before anything is written to disk.
 const (
 	MaxInputBytes   = 8 << 20 // hook stdin read at most
@@ -92,6 +98,11 @@ func (in Input) Events(projectDir string, now time.Time) []event.Event {
 	case "SessionEnd":
 		return with(event.SessionEnd, func(e *event.Event) { e.Reason = in.Reason })
 	case "UserPromptSubmit":
+		if strings.HasPrefix(strings.TrimSpace(in.Prompt), TaskReportPrefix) {
+			// Claude Code reporting a background task, not the user asking:
+			// only where the turn began is kept.
+			return with(event.TurnStart, nil)
+		}
 		return with(event.UserPrompt, func(e *event.Event) {
 			e.Text = privacy.Truncate(privacy.Clean(in.Prompt), MaxPromptRunes)
 		})

@@ -280,6 +280,51 @@ func TestShellEditsFromGitAreCounted(t *testing.T) {
 	}
 }
 
+// A turn the tool started itself (a background task reporting back) has
+// no prompt, but its shell edits still count.
+func TestShellEditsInATurnWithoutPrompt(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	start := b.e(event.TurnStart, func(e *event.Event) { e.Turn = "t1" })
+	msg := b.e(event.AssistantMessage, func(e *event.Event) {
+		e.Turn = "t1"
+		e.Text = "The build finished, so I fixed the typo in greeting.txt."
+		e.Changed = []event.ChangedFile{{Path: "/home/u/app/greeting.txt", ModTime: start.At.Add(500 * time.Millisecond)}}
+	})
+	r := ingest(t, s, "b1", start, msg)
+	if len(r.Notes) != 1 {
+		t.Fatalf("notes %v", r.Notes)
+	}
+	if n, _ := s.GetNote(ctx, LocalUserID, r.Notes[0]); len(n.Files) != 1 || n.Files[0] != "greeting.txt" {
+		t.Fatalf("note %+v", n)
+	}
+}
+
+// Without turn IDs, a turn the tool started itself still begins at its
+// own start, not at the user's earlier prompt.
+func TestTurnStartWithoutTurnID(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	b := newEvb("s1")
+	r := ingest(t, s, "b1",
+		b.e(event.UserPrompt, func(e *event.Event) { e.Text = "fix a" }),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/a.go" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "Fixed the bug in a.go." }),
+		b.e(event.TurnStart, nil),
+		b.e(event.FileEdit, func(e *event.Event) { e.Path = "/home/u/app/b.go" }),
+		b.e(event.AssistantMessage, func(e *event.Event) { e.Text = "The tests finished, so I fixed b.go." }),
+	)
+	if len(r.Notes) != 2 {
+		t.Fatalf("notes %v", r.Notes)
+	}
+	if n, _ := s.GetNote(ctx, LocalUserID, r.Notes[1]); len(n.Files) != 1 || n.Files[0] != "b.go" {
+		t.Fatalf("second turn's note %+v", n)
+	}
+}
+
 func TestOtherToolsNotesStayHiddenFromTimelineAndGet(t *testing.T) {
 	s := openTest(t, testDir(t))
 	defer s.Close()

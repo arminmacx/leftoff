@@ -103,16 +103,41 @@ type NoteUpdate struct {
 }
 
 // NormalizeProject turns a project folder path into a stable key.
+// A Windows drive path ("C:\work\app") becomes "C:/work/app" on every system,
+// so a server on Linux keys it the same way a Windows computer does.
 func NormalizeProject(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return ""
 	}
-	p = filepath.ToSlash(filepath.Clean(p))
+	if windowsDrivePath(p) {
+		p = slashPath(p)
+		p = p[:2] + path.Clean(p[2:])
+	} else {
+		p = filepath.ToSlash(filepath.Clean(p))
+	}
 	if len(p) > 1 {
 		p = strings.TrimRight(p, "/")
 	}
 	return p
+}
+
+// slashPath writes p with "/" between folders. A Windows path is rewritten
+// on every system: a server on Linux receives them too.
+func slashPath(p string) string {
+	if windowsDrivePath(p) {
+		return strings.ReplaceAll(p, `\`, "/")
+	}
+	return filepath.ToSlash(p)
+}
+
+// windowsDrivePath reports whether p starts like "C:\" or "C:/".
+func windowsDrivePath(p string) bool {
+	if len(p) < 3 || p[1] != ':' || (p[2] != '\\' && p[2] != '/') {
+		return false
+	}
+	c := p[0] | 0x20 // lower case
+	return c >= 'a' && c <= 'z'
 }
 
 func validType(t string) bool {

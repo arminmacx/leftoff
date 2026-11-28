@@ -25,12 +25,20 @@ type Gist struct{ Head, Stopped, Open string }
 // earlier session to report, so a project's first session shows nothing.
 func CardGist(card string) (g Gist, ok bool) {
 	lines := strings.Split(card, "\n")
-	if !strings.HasPrefix(lines[0], cardHead) || !strings.Contains(lines[0], cardLast) {
+	// The project's key files may come before the head line.
+	head := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, cardHead) {
+			head = i
+			break
+		}
+	}
+	if head < 0 || !strings.Contains(lines[head], cardLast) {
 		return Gist{}, false
 	}
-	g.Head = clip(strings.TrimPrefix(lines[0], cardHead))
+	g.Head = clip(strings.TrimPrefix(lines[head], cardHead))
 	asked := ""
-	for _, l := range lines[1:] {
+	for _, l := range lines[head+1:] {
 		switch {
 		case strings.HasPrefix(l, cardStopped) && g.Stopped == "":
 			g.Stopped = clip(l)

@@ -62,6 +62,12 @@ func TestRecordedPayloads(t *testing.T) {
 	if e := one("UserPromptSubmit"); e.Kind != event.UserPrompt || e.Turn != "016" || strings.Contains(e.Text, "hunter2") {
 		t.Errorf("prompt %+v (secret must be redacted)", e)
 	}
+	report := `{"session_id":"401d","cwd":"/w/p","hook_event_name":"UserPromptSubmit","prompt":"<task-notification>\n<task-id>b2nf7kgi8</task-id>\n<status>completed</status>"}`
+	if in, err := ReadInput(strings.NewReader(report)); err != nil {
+		t.Error(err)
+	} else if evs := in.Events("", time.Unix(0, 0)); len(evs) != 1 || evs[0].Kind != event.TurnStart || evs[0].Text != "" {
+		t.Errorf("a background task's report is not a prompt, only a turn start: %+v", evs)
+	}
 	if e := one("Write"); e.Kind != event.FileEdit || e.Path != "/w/p/hello.txt" {
 		t.Errorf("Write %+v", e)
 	}

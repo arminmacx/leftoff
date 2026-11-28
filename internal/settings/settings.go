@@ -77,7 +77,9 @@ type ValidationError struct{ Msg string }
 
 func (e *ValidationError) Error() string { return e.Msg }
 
-// cleanPath normalizes a folder the same way project keys are normalized.
+// cleanPath normalizes a folder for this computer's own system, as project
+// keys are normalized there (store.NormalizeProject also respells Windows
+// paths on other systems, for a server).
 func cleanPath(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {

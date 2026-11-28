@@ -22,3 +22,11 @@ func TestCardGist(t *testing.T) {
 		t.Fatalf("long line not clipped: %d runes", len([]rune(g.Stopped)))
 	}
 }
+
+// A project's key files come before the head line on a real card.
+func TestCardGistAfterKeyFiles(t *testing.T) {
+	card := "Key files in this project:\n- cmd/main.go — the command\n\nleftoff memory · app · last session 1 h ago\nStopped at: Fixed the login.\n"
+	if g, ok := CardGist(card); !ok || g.Head != "app · last session 1 h ago" || g.Stopped != "Stopped at: Fixed the login." {
+		t.Fatalf("%+v %v", g, ok)
+	}
+}

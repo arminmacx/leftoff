@@ -18,6 +18,7 @@ const (
 	FileEdit         = "file_edit"
 	TaskUpdate       = "task_update"
 	UserAnswer       = "user_answer" // the user's answer to a question the agent asked
+	TurnStart        = "turn_start"  // a turn the tool started itself (no prompt to remember)
 )
 
 // Event is one thing that happened in an AI tool session.
