@@ -23,7 +23,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 func turn(session, msg string) []event.Event {
 	now := time.Now().UTC()
 	return []event.Event{
-		{Tool: "claude-code", Session: session, Project: "/p", Kind: event.UserPrompt, At: now, Text: "do the next step from the plan, please"},
+		{Tool: "claude-code", Session: session, Project: "/p", Kind: event.UserPrompt, At: now, Text: "do it"},
 		{Tool: "claude-code", Session: session, Project: "/p", Kind: event.AssistantMessage, At: now.Add(time.Second), Text: msg},
 	}
 }

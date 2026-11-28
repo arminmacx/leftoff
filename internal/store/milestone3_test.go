@@ -102,7 +102,7 @@ func TestNewDependencyDecision(t *testing.T) {
 	}
 
 	// A manifest not touched during this turn adds nothing (old uncommitted change).
-	p3 := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "rename the counter variable in the parser"; e.Turn = "t3" })
+	p3 := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "x"; e.Turn = "t3" })
 	m3 := b.e(event.AssistantMessage, func(e *event.Event) {
 		e.Turn = "t3"
 		e.Text = "Renamed a variable in the parser module."
@@ -245,7 +245,7 @@ func TestChangedAfterTurnEndBelongsToLaterTurn(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	b := newEvb("s1")
-	p := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "explain how this project is laid out"; e.Turn = "t1" })
+	p := b.e(event.UserPrompt, func(e *event.Event) { e.Text = "x"; e.Turn = "t1" })
 	m := b.e(event.AssistantMessage, func(e *event.Event) {
 		e.Turn = "t1"
 		e.Text = "Looked around and explained the layout."

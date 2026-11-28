@@ -16,27 +16,6 @@ const MaxTitleRunes = 80
 // a note unless files were edited in that turn.
 const MinTurnSummaryRunes = 20
 
-// A turn is small talk, not worth a note, when it used no tools, edited no
-// files, the prompt is shorter than SmallTalkPromptRunes ("hi", "thanks")
-// and the reply shorter than SmallTalkReplyRunes (greetings back measured
-// 96–118; a real answer to a short question is longer).
-const (
-	SmallTalkPromptRunes = 32
-	SmallTalkReplyRunes  = 200
-)
-
-// SmallTalkPrompt reports whether a prompt is that short. An empty prompt
-// (unknown, or all of it private) isn't.
-func SmallTalkPrompt(prompt string) bool {
-	n := utf8.RuneCountInString(strings.TrimSpace(prompt))
-	return n > 0 && n < SmallTalkPromptRunes
-}
-
-// SmallTalkReply reports whether a reply is short enough for small talk.
-func SmallTalkReply(reply string) bool {
-	return utf8.RuneCountInString(strings.TrimSpace(reply)) < SmallTalkReplyRunes
-}
-
 // Title returns the first sentence of text as a title of at most
 // MaxTitleRunes characters, cut at a word boundary.
 func Title(text string) string {

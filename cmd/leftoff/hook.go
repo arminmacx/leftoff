@@ -81,11 +81,6 @@ func runHook(dir string, args []string) error {
 	if err := sp.Append(ctx, events...); err != nil {
 		return err
 	}
-	if call.Session != "" {
-		if err := noteTurn(dir, ad.ID(), call.Session, events); err != nil {
-			logHookError(dir, args, err)
-		}
-	}
 
 	addr := helper.Addr()
 	if (call.Start || call.Prompt) && len(events) > 0 {
@@ -127,11 +122,7 @@ func runHook(dir string, args []string) error {
 		if err := helper.Ensure(ctx, dir, addr, 0); err != nil {
 			return err
 		}
-		chat := isSmallTalk(dir, ad.ID(), call.Session)
-		if chat {
-			endSmallTalk(dir, ad.ID(), call.Session) // the turn is over
-		}
-		if call.ReplyLater && !prefs.HideSavedLine && !chat {
+		if call.ReplyLater && !prefs.HideSavedLine {
 			out, err := ad.SavedOutput("")
 			if err != nil || out == nil {
 				return err
@@ -140,7 +131,7 @@ func runHook(dir string, args []string) error {
 			return err
 		}
 		text := privacy.Clean(call.Reply)
-		if prefs.HideSavedLine || !summary.Worthy(text, 0) || (chat && summary.SmallTalkReply(text)) {
+		if prefs.HideSavedLine || !summary.Worthy(text, 0) {
 			return nil
 		}
 		if title := summary.Title(text); title != "" {

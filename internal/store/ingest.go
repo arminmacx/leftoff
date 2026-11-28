@@ -365,12 +365,6 @@ func (in *ingestTx) turnNote(ref sessionRef, e event.Event, eventID, at int64) (
 	if !summary.Worthy(text, len(files)) {
 		return 0, nil
 	}
-	if len(files) == 0 && summary.SmallTalkReply(text) {
-		chat, err := in.smallTalk(ref, e, eventID)
-		if err != nil || chat {
-			return 0, err
-		}
-	}
 	title := summary.Title(text)
 	if title == "" {
 		if len(files) == 0 {
@@ -406,39 +400,6 @@ func (in *ingestTx) turnNote(ref sessionRef, e event.Event, eventID, at int64) (
 		}
 	}
 	return in.addNote(ref, n, at)
-}
-
-// workKinds are the events that show a turn did something.
-var workKinds = []any{event.ToolCall, event.FileRead, event.FileEdit, event.TaskUpdate, event.UserAnswer}
-
-// smallTalk reports whether the turn ending at eventID was small talk: the
-// user typed a short prompt (summary.SmallTalkPrompt) and the agent used
-// no tools (the caller checks the reply). The hook's saved line follows the same rule (smalltalk.go).
-func (in *ingestTx) smallTalk(ref sessionRef, e event.Event, eventID int64) (bool, error) {
-	q := `SELECT id, kind, text FROM events WHERE session_id = ? AND kind IN (?, ?) AND id < ?`
-	args := []any{ref.id, event.UserPrompt, event.TurnStart, eventID}
-	if e.Turn != "" {
-		q += ` AND turn = ?`
-		args = append(args, e.Turn)
-	}
-	var promptID int64
-	var kind, prompt string
-	err := in.tx.QueryRowContext(in.ctx, q+` ORDER BY id DESC LIMIT 1`, args...).Scan(&promptID, &kind, &prompt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil || kind != event.UserPrompt || !summary.SmallTalkPrompt(prompt) {
-		return false, err
-	}
-	q = `SELECT count(*) FROM events WHERE session_id = ? AND id > ? AND id < ? AND kind IN (?, ?, ?, ?, ?)`
-	args = append([]any{ref.id, promptID, eventID}, workKinds...)
-	if e.Turn != "" {
-		q += ` AND turn = ?`
-		args = append(args, e.Turn)
-	}
-	var work int
-	err = in.tx.QueryRowContext(in.ctx, q, args...).Scan(&work)
-	return work == 0, err
 }
 
 // failThenPass is rule "fail-then-pass": the same command failed earlier in
