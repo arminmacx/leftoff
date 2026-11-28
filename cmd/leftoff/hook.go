@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/arminmacx/leftoff/internal/adapter"
@@ -20,6 +21,7 @@ import (
 	"github.com/arminmacx/leftoff/internal/spool"
 	"github.com/arminmacx/leftoff/internal/store"
 	"github.com/arminmacx/leftoff/internal/summary"
+	"github.com/arminmacx/leftoff/internal/update"
 )
 
 // Hook timings.
@@ -107,6 +109,9 @@ func runHook(dir string, args []string) error {
 		if err != nil {
 			return err
 		}
+		if n := update.Notice(dir, version); card != "" && n != "" && !prefs.UpdateCheckOff {
+			card = strings.TrimRight(card, "\n") + "\n" + n // the AI can mention it too
+		}
 		out, err := ad.StartOutput(card, !prefs.HideSavedLine)
 		if err != nil {
 			return err
@@ -115,6 +120,14 @@ func runHook(dir string, args []string) error {
 		return err
 	case call.TurnEnd:
 		if err := helper.Ensure(ctx, dir, addr, 0); err != nil {
+			return err
+		}
+		if call.ReplyLater && !prefs.HideSavedLine {
+			out, err := ad.SavedOutput("")
+			if err != nil || out == nil {
+				return err
+			}
+			_, err = os.Stdout.Write(out)
 			return err
 		}
 		text := privacy.Clean(call.Reply)

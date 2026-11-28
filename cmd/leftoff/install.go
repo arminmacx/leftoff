@@ -188,6 +188,13 @@ func installCommand(dir string, explicitDir bool, args []string) error {
 			return nil
 		}
 	}
+	// Started again from its permanent place (by settle or the install
+	// script): that folder must be on the PATH too.
+	if os.Getenv(envRelaunched) != "" {
+		if exe, err := executable(); err == nil && !onPath(filepath.Dir(exe)) {
+			ins.addToPath(filepath.Dir(exe))
+		}
+	}
 	// A helper started by an earlier version keeps running that version
 	// until it stops; stop it so the new one takes its place (local mode
 	// starts it again below, a hook does in server mode).
@@ -307,6 +314,9 @@ func (ins *installer) settle() (string, bool, error) {
 		}
 	}
 	if onPath(here) || sameDir(here, dir) {
+		if !onPath(here) { // put there by the install script, or an earlier PATH change failed
+			ins.addToPath(here)
+		}
 		return exe, false, nil
 	}
 	dest := filepath.Join(dir, name)
@@ -326,10 +336,7 @@ func (ins *installer) settle() (string, bool, error) {
 		}
 	}
 	fmt.Fprintf(ins.out, "\nCopied leftoff to %s, so it stays when you delete the download.\n", dir)
-	if !onPath(dir) {
-		ins.addToPath(dir)
-	}
-	return dest, true, nil
+	return dest, true, nil // the copy started from there puts it on the PATH
 }
 
 // moveAsideRunning renames dir/name (leftoff.exe or leftoffw.exe) out of
@@ -358,20 +365,39 @@ func removeOldCopies(dir string) {
 	}
 }
 
-// addToPath puts dir on the user's PATH on Windows (as the install script
-// does), and says how elsewhere.
+// addToPath puts dir on the user's PATH, so leftoff runs from any
+// terminal: the user's Path on Windows (as the install script does), one
+// marked line in the shell's startup file elsewhere.
 func (ins *installer) addToPath(dir string) {
 	if ins.goos != "windows" {
-		fmt.Fprintf(ins.out, "%s isn't on your PATH yet. Add this line to your shell's profile (~/.profile or ~/.zshrc):\n  export PATH=\"%s:$PATH\"\n", dir, dir)
+		home, err := os.UserHomeDir()
+		file := ""
+		if err == nil {
+			var changed bool
+			file, changed, err = addToProfile(ins.goos, os.Getenv("SHELL"), home, dir)
+			if err == nil && changed {
+				fmt.Fprintln(ins.out, pathHint(file)+".")
+			} else if err == nil {
+				fmt.Fprintf(ins.out, "leftoff's folder is on your PATH in new terminals (%s); this one was opened before.\n", file)
+			}
+		}
+		if err != nil {
+			fmt.Fprintf(ins.out, "%s isn't on your PATH yet (%v). Add this line to your shell's startup file:\n  export PATH=\"%s:$PATH\"\n", dir, err, dir)
+		}
 		return
 	}
 	script := fmt.Sprintf(`$d = %s; $p = [string][Environment]::GetEnvironmentVariable('Path','User'); `+
-		`if (-not ($p -split ';' | Where-Object { $_ -eq $d })) { [Environment]::SetEnvironmentVariable('Path', ($(if ($p) { $p.TrimEnd(';') + ';' } else { '' }) + $d), 'User') }`, psQuote(dir))
-	if _, err := ins.run("powershell", "-NoProfile", "-NonInteractive", "-Command", script); err != nil {
+		`if (-not ($p -split ';' | Where-Object { $_ -eq $d })) { [Environment]::SetEnvironmentVariable('Path', ($(if ($p) { $p.TrimEnd(';') + ';' } else { '' }) + $d), 'User'); 'added' }`, psQuote(dir))
+	out, err := ins.run("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	if err != nil {
 		fmt.Fprintf(ins.out, "Couldn't add %s to your PATH (%v); add it in Settings → System → About → Advanced system settings → Environment Variables.\n", dir, err)
 		return
 	}
-	fmt.Fprintf(ins.out, "Added %s to your PATH; new terminals will find leftoff.\n", dir)
+	if !strings.Contains(out, "added") {
+		fmt.Fprintln(ins.out, "leftoff's folder is on your PATH for terminals started from now on. To use it in this one, close the terminal app completely (every window, also VS Code) and start it again.")
+		return
+	}
+	fmt.Fprintln(ins.out, pathHint(dir)+". Close your terminal app completely (every window, also VS Code) and start it again.")
 }
 
 // stdinIsTerminal reports whether a person can answer questions; a file

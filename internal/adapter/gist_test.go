@@ -30,3 +30,10 @@ func TestCardGistAfterKeyFiles(t *testing.T) {
 		t.Fatalf("%+v %v", g, ok)
 	}
 }
+
+func TestCardGistUpdate(t *testing.T) {
+	card := "leftoff memory · app · last session 1 h ago\nStopped at: Fixed it.\nDetails: leftoff MCP tools\nUpdate: leftoff 0.21.0 is out (you have 0.20.0). Run `leftoff update` in a terminal."
+	if g, _ := CardGist(card); g.Update != "leftoff 0.21.0 is out (you have 0.20.0). Run `leftoff update` in a terminal." {
+		t.Fatalf("%+v", g)
+	}
+}

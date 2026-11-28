@@ -33,6 +33,9 @@ type Settings struct {
 	// before it quits (the next AI tool use starts it again). 0 means
 	// DefaultHelperIdle; below 0 it never quits.
 	HelperIdleMinutes int `json:"helper_idle_minutes,omitempty"`
+	// UpdateCheckOff stops the once-a-day look at GitHub for a newer
+	// leftoff. On by default.
+	UpdateCheckOff bool `json:"update_check_off,omitempty"`
 }
 
 // DefaultHelperIdle is how long the background helper stays without use.

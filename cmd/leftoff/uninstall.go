@@ -160,6 +160,11 @@ func uninstallCommand(dir string, args []string) error {
 			return fmt.Errorf("removing %s: %w", exe, err)
 		}
 		fmt.Println("Removed", exe)
+		if home, err := os.UserHomeDir(); err == nil {
+			for _, f := range removeFromProfiles(home) {
+				fmt.Println("Removed leftoff's PATH line from", f)
+			}
+		}
 	}
 	fmt.Println("\nleftoff is uninstalled.")
 	return nil

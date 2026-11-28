@@ -124,7 +124,7 @@ func StartBanner(card string, color bool) string {
 	}
 	if !color {
 		lines := []string{savedMark + savedLabel + " · " + g.Head}
-		for _, l := range []string{g.Stopped, g.Open} {
+		for _, l := range []string{g.Stopped, g.Open, g.Update} {
 			if l != "" {
 				lines = append(lines, "  "+l)
 			}
@@ -147,6 +147,9 @@ func StartBanner(card string, color bool) string {
 		if i < len(logoPixels)/2-1 {
 			b.WriteString("\n")
 		}
+	}
+	if g.Update != "" { // below the mark, lined up with the text
+		b.WriteString("\n" + strings.Repeat(" ", len(logoPixels[0])/2) + logoSpace + ansiBold + fg(logoText) + g.Update + ansiReset)
 	}
 	return b.String()
 }

@@ -96,7 +96,7 @@ func TestReplyFromTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !call.TurnEnd || len(call.Events) != 1 || call.Events[0].Kind != event.AssistantMessage ||
+	if !call.TurnEnd || !call.ReplyLater || len(call.Events) != 1 || call.Events[0].Kind != event.AssistantMessage ||
 		call.Events[0].Transcript != path || call.Events[0].TranscriptSize != int64(len(before)) || call.Events[0].Text != "" {
 		t.Fatalf("agentStop: %+v", call.Events)
 	}
@@ -189,6 +189,9 @@ func TestOutputs(t *testing.T) {
 	}
 	if out, _ := (Adapter{}).StartOutput(card, false); strings.Contains(string(out), "progress") {
 		t.Fatalf("hidden line still shown: %s", out)
+	}
+	if out, _ := (Adapter{}).SavedOutput(""); string(out) != `{"message":"◆ leftoff · recorded this turn","type":"progress"}`+"\n" {
+		t.Errorf("noted line %q", out)
 	}
 	if out, _ := (Adapter{}).SavedOutput("x"); string(out) != `{"message":"◆ leftoff · saved: x","type":"progress"}`+"\n" {
 		t.Fatalf("saved output: %s", out)

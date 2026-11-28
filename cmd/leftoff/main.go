@@ -55,6 +55,7 @@ const usage = `leftoff — memory for AI coding tools
 Usage:
   leftoff install                     set leftoff up: local or with a server, and connect your AI tools
   leftoff uninstall [-yes] [-delete-data]  remove leftoff from your AI tools and this computer (keeps your memory unless -delete-data)
+  leftoff update [-check]             get the newest leftoff (it checks GitHub once a day and says so when a session starts)
   leftoff serve [-addr host:port]     run the local memory service (started automatically by hooks)
   leftoff serve -server [-addr :port] run the LAN server (HTTPS, admin login, device keys; port 47475)
   leftoff server reset-admin          on the server machine: new admin password and recovery code
@@ -62,7 +63,7 @@ Usage:
   leftoff server bundle <folder>      write the files to build and run the server with Docker
   leftoff pair [-name n] <code>       connect this computer to a leftoff server (code from its page)
   leftoff unpair                      stop using the server; this computer uses its local memory again
-  leftoff connect claude-code         add leftoff's hooks and MCP server to Claude Code
+  leftoff connect claude-code         add leftoff to Claude Code as a plugin (hooks and MCP server)
   leftoff disconnect claude-code      remove them again
   leftoff connect copilot-cli         add leftoff's hooks and MCP server to GitHub Copilot CLI
   leftoff disconnect copilot-cli      remove them again
@@ -125,6 +126,8 @@ func run(args []string, logger *slog.Logger) error {
 		return installCommand(dir, *dataDir != "" || os.Getenv(paths.EnvDataDir) != "", rest[1:])
 	case "uninstall":
 		return uninstallCommand(dir, rest[1:])
+	case "update":
+		return updateCommand(dir, *dataDir != "" || os.Getenv(paths.EnvDataDir) != "", rest[1:])
 	case "pair":
 		return pairCommand(dir, rest[1:])
 	case "unpair":
@@ -281,6 +284,10 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 	if *exitIdle && !*serverMode {
 		workers.Add(1)
 		go func() { defer workers.Done(); exitWhenIdle(ctx, dir, used, sp.Empty, stop, logger) }()
+	}
+	if !*serverMode { // a server is updated through its image
+		workers.Add(1)
+		go func() { defer workers.Done(); checkForUpdates(ctx, dir, logger) }()
 	}
 	apiServer := api.New(s, logger, version, drain, web.Files)
 	if !*serverMode {

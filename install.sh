@@ -64,13 +64,17 @@ chmod 755 "$bin_dir/leftoff.new"
 mv "$bin_dir/leftoff.new" "$bin_dir/leftoff"
 echo "Installed $("$bin_dir/leftoff" version) in $bin_dir"
 
-case ":$PATH:" in
-  *":$bin_dir:"*) ;;
-  *) echo "Note: $bin_dir isn't on your PATH yet. Add this line to your shell's profile (~/.profile, ~/.zshrc):"
-     echo "  export PATH=\"$bin_dir:\$PATH\"" ;;
-esac
+# `leftoff install` puts the folder on the PATH; without it, say how.
+path_note() {
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *) echo "Note: $bin_dir isn't on your PATH yet. Add this line to your shell's profile (~/.profile, ~/.zshrc):"
+       echo "  export PATH=\"$bin_dir:\$PATH\"" ;;
+  esac
+}
 
 if [ "${LEFTOFF_SKIP_SETUP:-}" = 1 ]; then
+  path_note
   exit 0
 fi
 # Run piped from curl, this script's input is the download; the questions
@@ -80,5 +84,6 @@ export LEFTOFF_INSTALL_RELAUNCHED=1
 if (exec </dev/tty) 2>/dev/null; then
   "$bin_dir/leftoff" install </dev/tty
 else
-  echo "Now run: leftoff install"
+  path_note
+  echo "Now run: $bin_dir/leftoff install"
 fi

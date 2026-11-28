@@ -1,0 +1,124 @@
+package update
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNewer(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"0.21.0", "0.20.0", true}, {"0.20.0", "0.20.0", false}, {"0.19.9", "0.20.0", false}, {"1.0.0", "0.99.99", true},
+		{"0.10.0", "0.9.0", true}, {"v0.21.0", "0.20.0", true}, {"0.21.0", "dev", false}, {"", "0.20.0", false}} {
+		if got := Newer(c.a, c.b); got != c.want {
+			t.Errorf("Newer(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+func TestCheckOncePerDayAndNotice(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/releases/latest" || !strings.HasPrefix(r.UserAgent(), "leftoff/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"tag_name": "v0.21.0"}`))
+	}))
+	defer srv.Close()
+	t.Setenv(EnvBase, srv.URL)
+	dir := t.TempDir()
+	now := time.Now()
+	if s, err := Check(context.Background(), dir, "0.20.0", now); err != nil || s.Latest != "0.21.0" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	Check(context.Background(), dir, "0.20.0", now.Add(time.Hour))
+	if calls != 1 {
+		t.Fatalf("asked GitHub %d times within a day", calls)
+	}
+	if n := Notice(dir, "0.20.0"); !strings.Contains(n, "0.21.0") || !strings.Contains(n, "leftoff update") {
+		t.Fatalf("notice %q", n)
+	}
+	if n := Notice(dir, "0.21.0"); n != "" {
+		t.Fatalf("up to date, but %q", n)
+	}
+}
+
+func release(t *testing.T, windows bool) (archive []byte, name string) {
+	t.Helper()
+	var buf bytes.Buffer
+	if windows {
+		zw := zip.NewWriter(&buf)
+		for _, f := range []string{"leftoff_windows_amd64/", "leftoff_windows_amd64/leftoff.exe", "leftoff_windows_amd64/leftoffw.exe", "leftoff_windows_amd64/README.md"} {
+			w, _ := zw.Create(f)
+			if !strings.HasSuffix(f, "/") {
+				w.Write([]byte("program " + f))
+			}
+		}
+		zw.Close()
+		return buf.Bytes(), "leftoff_windows_amd64.zip"
+	}
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, f := range []string{"leftoff_linux_amd64/leftoff", "leftoff_linux_amd64/third-party-licenses/leftoff"} {
+		body := []byte("program " + f)
+		tw.WriteHeader(&tar.Header{Name: f, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		tw.Write(body)
+	}
+	tw.Close()
+	gz.Close()
+	return buf.Bytes(), "leftoff_linux_amd64.tar.gz"
+}
+
+func TestDownloadChecksAndUnpacks(t *testing.T) {
+	for _, windows := range []bool{false, true} {
+		archive, name := release(t, windows)
+		sum := sha256.Sum256(archive)
+		sums := hex.EncodeToString(sum[:]) + "  " + name + "\n"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/download/v0.21.0/SHA256SUMS":
+				w.Write([]byte(sums))
+			case "/download/v0.21.0/" + name:
+				w.Write(archive)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Setenv(EnvBase, srv.URL)
+		goos, names := "linux", []string{"leftoff"}
+		if windows {
+			goos, names = "windows", []string{"leftoff.exe", "leftoffw.exe"}
+		}
+		dir := t.TempDir()
+		got, err := Download(context.Background(), "0.21.0", goos, "amd64", dir, names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range names {
+			data, _ := os.ReadFile(got[n])
+			if !strings.HasSuffix(string(data), "/"+n) {
+				t.Fatalf("%s holds %q (only the top-level program counts)", n, data)
+			}
+		}
+		// A changed archive is refused.
+		sums = strings.Repeat("0", 64) + "  " + name + "\n"
+		if _, err := Download(context.Background(), "0.21.0", goos, "amd64", t.TempDir(), names); err == nil || !strings.Contains(err.Error(), "checksum") {
+			t.Fatalf("tampered download: %v", err)
+		}
+		srv.Close()
+	}
+}

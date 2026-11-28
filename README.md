@@ -66,7 +66,7 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/arminmacx/leftoff/main/install.ps1 | iex
 ```
 
-Prefer to download it yourself? Every build is on the [releases page](https://github.com/arminmacx/leftoff/releases). Unpack it and run `leftoff install`.
+Prefer to download it yourself? Every build is on the [releases page](https://github.com/arminmacx/leftoff/releases). Unpack it and run `leftoff install` (on Windows: `.\leftoff.exe install`). It copies leftoff to its own folder and puts that folder on your PATH, so afterwards `leftoff` works in any new terminal and you can delete the download. A terminal that was already open doesn't see the change: on Windows, close the terminal app completely (also VS Code) and open it again.
 
 **2. Answer a few questions.** The installer starts by itself and asks:
 
@@ -74,6 +74,8 @@ Prefer to download it yourself? Every build is on the [releases page](https://gi
 - which of your AI tools to connect (it lists the ones it found)
 
 **3. Work as usual.** Start a session in a connected tool and work. When that session has finished, the next one in the same project gets leftoff's note.
+
+**Updates.** Once a day leftoff asks GitHub whether a newer version is out. When one is, the line under the leftoff logo at session start says so. Run `leftoff update` in any terminal, or inside Claude Code as `! leftoff update`. It downloads the new version, checks it against the release's checksums and replaces the old one in place. Your memory and settings stay.
 
 ## Open the dashboard
 
@@ -188,7 +190,7 @@ Some things are never kept:
 - anything you put between `<private>` and `</private>` in a prompt
 - anything from a folder you list under **Settings → Private folders**
 
-leftoff never sends anything to anyone: no tracking, no account, no update checks. The only traffic is between your own computers and your own leftoff server, if you use one.
+leftoff never sends anything about you or your work to anyone: no tracking, no account. Apart from the traffic between your own computers and your own leftoff server, it makes one request a day to GitHub to see whether a newer leftoff is out. That request carries only leftoff's version. To turn it off, put `"update_check_off": true` in `settings.json` in leftoff's data folder.
 
 ## Commands
 
@@ -200,6 +202,7 @@ leftoff never sends anything to anyone: no tracking, no account, no update check
 | `leftoff disconnect <tool>` | remove leftoff from one AI tool |
 | `leftoff pair <code>` | connect this computer to a leftoff server |
 | `leftoff unpair` | stop using the server and go back to this computer's own memory |
+| `leftoff update` | get the newest leftoff (`-check` only says whether there is one) |
 | `leftoff uninstall` | remove leftoff (it asks before deleting your memory) |
 | `leftoff version` | show which version you have |
 

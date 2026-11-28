@@ -23,6 +23,9 @@ type Call struct {
 	Prompt        bool   // the user sent a prompt
 	TurnEnd       bool   // the agent finished a turn
 	Reply         string // the agent's reply at TurnEnd, if known
+	// ReplyLater, at TurnEnd: the tool writes its reply only after the
+	// hook, so the line shown says the turn was noted, without a title.
+	ReplyLater bool
 }
 
 // Adapter translates one AI tool's hooks.
@@ -38,7 +41,8 @@ type Adapter interface {
 	StartOutput(card string, show bool) ([]byte, error)
 	// SavedOutput is what the hook prints at the end of a turn to show the
 	// user that a note was saved under title. nil means the tool has no way
-	// to show it.
+	// to show it. An empty title (Call.ReplyLater) says only that the turn
+	// was noted.
 	SavedOutput(title string) ([]byte, error)
 }
 

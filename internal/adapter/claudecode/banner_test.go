@@ -59,3 +59,13 @@ func TestStartOutputQuiet(t *testing.T) {
 		t.Fatalf("first session: %s", out)
 	}
 }
+
+func TestBannerShowsUpdate(t *testing.T) {
+	card := testCard + "\nUpdate: leftoff 0.21.0 is out (you have 0.20.0). Run `leftoff update` in a terminal."
+	for _, color := range []bool{true, false} {
+		b := StartBanner(card, color)
+		if !strings.Contains(b, "Run `leftoff update`") || !strings.HasSuffix(strings.TrimRight(b, "\x1b[0m"), "in a terminal.") {
+			t.Fatalf("color %v: %q", color, b)
+		}
+	}
+}

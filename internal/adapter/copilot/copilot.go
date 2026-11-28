@@ -131,6 +131,7 @@ func (Adapter) Read(hookEvent string, stdin io.Reader, getenv func(string) strin
 		call.Events = one(event.AssistantMessage, func(e *event.Event) {
 			e.Transcript, e.TranscriptSize = in.TranscriptPath, info.Size()
 		})
+		call.ReplyLater = true
 	case "postToolUse":
 		call.Events = in.toolEvents(base, true)
 	case "postToolUseFailure":
@@ -259,14 +260,24 @@ func (Adapter) StartOutput(card string, show bool) ([]byte, error) {
 		return out, err
 	}
 	if g, ok := adapter.CardGist(card); ok {
-		return append(progress(savedMark+"leftoff · "+g.Head), out...), nil
+		lines := progress(savedMark + "leftoff · " + g.Head)
+		if g.Update != "" {
+			lines = append(lines, progress(savedMark+"leftoff · "+g.Update)...)
+		}
+		return append(lines, out...), nil
 	}
 	return out, nil
 }
 
 // SavedOutput implements adapter.Adapter: Copilot's hook outputs have no
 // field shown to the user, but a progress line is shown in its timeline.
+// Copilot writes the reply after agentStop (seen in 1.0.115: the log
+// ended 3 KB before it), so that line can't name the note: it says the
+// turn was recorded (a note follows only for a turn worth one).
 func (Adapter) SavedOutput(title string) ([]byte, error) {
+	if title == "" {
+		return progress(savedMark + "leftoff · recorded this turn"), nil
+	}
 	return progress(savedMark + "leftoff · saved: " + title), nil
 }
 

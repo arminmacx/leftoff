@@ -9,6 +9,7 @@ const (
 	cardStopped = "Stopped at: "
 	cardAsked   = "Asked: "
 	cardOpen    = "Open tasks: "
+	cardUpdate  = "Update: " // added by the hook (internal/update)
 )
 
 // GistWidth is the longest line, in characters, of what a tool shows the
@@ -19,7 +20,7 @@ const GistWidth = 72
 // project and when its last session was, where it stopped (or, without
 // that, what was asked), and the open tasks. Lines that the card lacks
 // are empty.
-type Gist struct{ Head, Stopped, Open string }
+type Gist struct{ Head, Stopped, Open, Update string }
 
 // CardGist picks the gist out of a card. ok is false when the card has no
 // earlier session to report, so a project's first session shows nothing.
@@ -46,6 +47,8 @@ func CardGist(card string) (g Gist, ok bool) {
 			asked = clip(l)
 		case strings.HasPrefix(l, cardOpen) && g.Open == "":
 			g.Open = clip(l)
+		case strings.HasPrefix(l, cardUpdate) && g.Update == "":
+			g.Update = strings.TrimSpace(strings.TrimPrefix(l, cardUpdate)) // whole: it holds the command
 		}
 	}
 	if g.Stopped == "" {

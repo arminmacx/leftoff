@@ -74,6 +74,8 @@ func serveDevice(ctx context.Context, stop context.CancelFunc, dir, addr string,
 		workers.Add(1)
 		go func() { defer workers.Done(); exitWhenIdle(ctx, dir, used, sp.Empty, stop, logger) }()
 	}
+	workers.Add(1)
+	go func() { defer workers.Done(); checkForUpdates(ctx, dir, logger) }()
 	httpServer := &http.Server{
 		Handler:           used.handler(api.Relay(rc, ingester, dir, version, stop, logger)),
 		ReadHeaderTimeout: ReadHeaderTimeout,
