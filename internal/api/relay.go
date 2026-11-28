@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/arminmacx/leftoff/internal/adapter"
 	"github.com/arminmacx/leftoff/internal/remote"
 	"github.com/arminmacx/leftoff/internal/store"
 )
@@ -25,6 +27,7 @@ type RelaySource interface {
 	DrainForRead(context.Context) error   // send waiting batches first, briefly
 	Offline() bool                        // the server didn't answer a moment ago
 	MarkOffline(error)                    // a forwarded read found the server unreachable
+	OfflineErr() error                    // why the server didn't answer last time
 	Private(project string) (bool, error) // this computer's or the server's private folders
 }
 
@@ -36,6 +39,9 @@ func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop fun
 	started := time.Now()
 	fwd := rc.Forward(src.MarkOffline)
 	server := rc.Config().URL
+	// down says why the server can't be used, in plain words.
+	down := func(cause error) string { return remote.Problem(cause, server) }
+	const waiting = "; captured events wait here and are sent when it's back"
 
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": version, "mode": "device",
@@ -50,7 +56,7 @@ func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop fun
 				return false
 			}
 			// Known to be down: answer now instead of making a hook wait.
-			writeError(w, http.StatusBadGateway, "the leftoff server at "+server+" can't be reached right now; captured events wait here and are sent when it's back")
+			writeError(w, http.StatusBadGateway, down(src.OfflineErr())+waiting)
 			return true
 		}
 		if offline() {
@@ -71,10 +77,13 @@ func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop fun
 	// copy is shown, marked, when the server can't be reached.
 	mux.HandleFunc("GET /api/v1/resume", func(w http.ResponseWriter, r *http.Request) {
 		project, tool := r.URL.Query().Get("project"), r.URL.Query().Get("tool")
+		var cause error // why the server can't be used, if it can't
 		// No sending first: the card describes earlier sessions, and the
 		// events just captured (this session's start) don't change it, so
 		// the whole time goes to reaching the server.
-		if !src.Offline() {
+		if src.Offline() {
+			cause = src.OfflineErr()
+		} else {
 			status, body, err := rc.Get(r.Context(), "/api/v1/resume?"+r.URL.RawQuery)
 			if err == nil && status < http.StatusInternalServerError {
 				var card struct {
@@ -96,18 +105,24 @@ func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop fun
 			if err != nil && r.Context().Err() == nil {
 				src.MarkOffline(err)
 			}
-			// A server error (5xx) falls back to the saved card too.
+			cause = err
+			if err == nil { // a server error (5xx) falls back to the saved card too
+				cause = fmt.Errorf("the server answered %d", status)
+			}
 		}
-		if private, err := src.Private(project); err != nil || private {
-			writeError(w, http.StatusBadGateway, "the leftoff server at "+server+" can't be reached right now")
+		if private, err := src.Private(project); err != nil {
+			writeError(w, http.StatusBadGateway, down(cause))
+			return
+		} else if private {
+			writeJSON(w, http.StatusOK, map[string]any{"text": "", "private": true})
 			return
 		}
 		if text, at, ok := remote.LoadCard(dataDir, server, project, tool); ok {
-			writeJSON(w, http.StatusOK, map[string]string{"text": "(The leftoff server can't be reached, so this is the card saved " +
-				store.Ago(time.Now(), at) + "; the latest work may be missing.)\n" + text})
+			writeJSON(w, http.StatusOK, map[string]string{"text": adapter.CardStatus + down(cause) + "; this is the memory saved " +
+				store.Ago(time.Now(), at) + ", so the latest work may be missing.\n" + text})
 			return
 		}
-		writeError(w, http.StatusBadGateway, "the leftoff server at "+server+" can't be reached right now; captured events wait here and are sent when it's back")
+		writeError(w, http.StatusBadGateway, down(cause)+waiting)
 	})
 	// Saving a note (MCP save) honours this computer's private folders
 	// before anything leaves it.

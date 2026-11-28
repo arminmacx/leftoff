@@ -261,8 +261,10 @@ func (Adapter) StartOutput(card string, show bool) ([]byte, error) {
 	}
 	if g, ok := adapter.CardGist(card); ok {
 		lines := progress(savedMark + "leftoff · " + g.Head)
-		if g.Update != "" {
-			lines = append(lines, progress(savedMark+"leftoff · "+g.Update)...)
+		for _, l := range []string{g.Status, g.Update} {
+			if l != "" {
+				lines = append(lines, progress(savedMark+"leftoff · "+l)...)
+			}
 		}
 		return append(lines, out...), nil
 	}

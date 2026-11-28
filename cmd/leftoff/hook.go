@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -94,8 +97,12 @@ func runHook(dir string, args []string) error {
 		if len(events) == 0 {
 			return nil
 		}
+		// The user learns how the memory stands, in the tools that can show
+		// it: what stops it, or that this folder has none yet.
+		name := path.Base(store.NormalizeProject(events[0].Project))
 		if err := helper.Ensure(ctx, dir, addr, ResumeWait); err != nil {
-			return err
+			logHookError(dir, args, err)
+			return writeStart(ad, adapter.WithStatus("", name, helperDidntStart), prefs)
 		}
 		ctx, cancel := context.WithTimeout(ctx, ResumeWait)
 		defer cancel()
@@ -106,18 +113,19 @@ func runHook(dir string, args []string) error {
 				card, err = client.New(addr, ResumeWait).Resume(ctx, events[0].Project, ad.ID(), call.ResumeExclude)
 			}
 		}
+		if errors.Is(err, client.ErrPrivate) {
+			return nil // a private folder: nothing to show or tell
+		}
 		if err != nil {
-			return err
+			logHookError(dir, args, err)
+			card = adapter.WithStatus("", name, startProblem(err))
+		} else if _, ok := adapter.CardGist(card); !ok && !prefs.HideSavedLine {
+			card = adapter.WithStatus(card, name, adapter.NoEarlierSession)
 		}
 		if n := update.Notice(dir, version); card != "" && n != "" && !prefs.UpdateCheckOff {
 			card = strings.TrimRight(card, "\n") + "\n" + n // the AI can mention it too
 		}
-		out, err := ad.StartOutput(card, !prefs.HideSavedLine)
-		if err != nil {
-			return err
-		}
-		_, err = os.Stdout.Write(out)
-		return err
+		return writeStart(ad, card, prefs)
 	case call.TurnEnd:
 		if err := helper.Ensure(ctx, dir, addr, 0); err != nil {
 			return err
@@ -146,6 +154,33 @@ func runHook(dir string, args []string) error {
 	default:
 		return helper.Ensure(ctx, dir, addr, 0)
 	}
+}
+
+// writeStart prints what the tool shows and gives the AI at session start.
+func writeStart(ad adapter.Adapter, card string, prefs settings.Settings) error {
+	out, err := ad.StartOutput(card, !prefs.HideSavedLine)
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(out)
+	return err
+}
+
+// Statuses when the card can't be had.
+const (
+	helperDidntStart = "leftoff's background program didn't start (details in leftoff's logs/hook.log)"
+	cardUnreadable   = "leftoff couldn't read this folder's memory just now (details in leftoff's logs/hook.log)"
+)
+
+// startProblem says why the card couldn't be read: the paired computer's
+// helper names a server problem in its own words (502), anything else
+// points to the log.
+func startProblem(err error) string {
+	var e *client.APIError
+	if errors.As(err, &e) && e.Status == http.StatusBadGateway && e.Message != "" {
+		return e.Message
+	}
+	return cardUnreadable
 }
 
 func logHookError(dir string, args []string, err error) {

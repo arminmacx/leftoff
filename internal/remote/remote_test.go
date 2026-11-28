@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -162,9 +163,18 @@ func TestPairSendAndRelay(t *testing.T) {
 	if st, _ := get("/api/v1/resume?project=/w/other&tool=claude-code&session=new"); st != http.StatusBadGateway {
 		t.Fatalf("no saved card for another project: %d", st)
 	}
+	// A program opening the connection is named, in reads and in the card.
+	src.why = &tlscert.MismatchError{Got: "b3", Want: "1f"}
+	if _, body := get("/api/v1/search?q=cache"); !strings.Contains(body, "another program on this computer") || !strings.Contains(body, "captured events wait here") {
+		t.Fatalf("intercepted read: %s", body)
+	}
+	if _, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); !strings.Contains(body, `"text":"Status: another program on this computer`) || !strings.Contains(body, "Moved the cache") {
+		t.Fatalf("intercepted card: %s", body)
+	}
+	src.why = nil
 	// A folder made private afterwards never shows its saved card.
 	settings.Save(dir, settings.Settings{Ignored: []string{"/w/secret", "/w/app"}})
-	if st, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); st != http.StatusBadGateway || strings.Contains(body, "Moved the cache") {
+	if st, body := get("/api/v1/resume?project=/w/app&tool=claude-code&session=new"); st != http.StatusOK || !strings.Contains(body, `"private":true`) || strings.Contains(body, "Moved the cache") {
 		t.Fatalf("private folder's saved card shown: %d %s", st, body)
 	}
 	settings.Save(dir, settings.Settings{Ignored: []string{"/w/secret"}})
@@ -202,11 +212,13 @@ type fakeSource struct {
 	dir     string
 	drained int
 	offline bool
+	why     error
 }
 
 func (f *fakeSource) DrainForRead(context.Context) error { f.drained++; return nil }
 func (f *fakeSource) Offline() bool                      { return f.offline }
 func (f *fakeSource) MarkOffline(error)                  { f.offline = true }
+func (f *fakeSource) OfflineErr() error                  { return f.why }
 func (f *fakeSource) Private(project string) (bool, error) {
 	prefs, err := settings.Load(f.dir)
 	return prefs.IsIgnored(project), err
@@ -217,5 +229,30 @@ func TestRejectedOnlyForMalformed(t *testing.T) {
 		if got := remote.Rejected(&remote.Error{Status: status}); got != want {
 			t.Errorf("%d: rejected=%v", status, got)
 		}
+	}
+}
+
+// A pinned client meeting another certificate (antivirus HTTPS scanning, a
+// server set up again) gets an error Problem names in plain words.
+func TestInterceptedCertificateIsNamed(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: tlscert.Pinned(strings.Repeat("ab", 32))}}
+	_, err := c.Get(srv.URL)
+	if err == nil || !remote.Intercepted(err) {
+		t.Fatalf("not recognised: %v", err)
+	}
+	msg := remote.Problem(err, "https://192.168.0.111:47475")
+	if !strings.Contains(msg, "another program on this computer") || !strings.Contains(msg, "exception for 192.168.0.111 ") {
+		t.Fatalf("message %q", msg)
+	}
+	if got := remote.Problem(&remote.Error{Status: http.StatusUnauthorized}, "https://s:1"); !strings.Contains(got, "no longer accepts") {
+		t.Fatalf("unauthorized: %q", got)
+	}
+	if got := remote.Problem(errors.New("dial tcp: i/o timeout"), "https://s:1"); got != "the leftoff server at https://s:1 can't be reached right now" {
+		t.Fatalf("unreachable: %q", got)
+	}
+	if remote.Intercepted(errors.New("x")) || remote.Intercepted(nil) {
+		t.Fatal("plain errors counted as intercepted")
 	}
 }

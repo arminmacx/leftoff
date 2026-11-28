@@ -118,6 +118,9 @@ func mcpCommand(dir string, args []string) error {
 			return nil, nil, err
 		}
 		card, err := c.Resume(ctx, m.project, m.tool, current.Get(m.dir, m.tool, m.project))
+		if errors.Is(err, client.ErrPrivate) {
+			return text("This folder is private: leftoff records nothing here."), nil, nil
+		}
 		if err != nil {
 			return nil, nil, err
 		}

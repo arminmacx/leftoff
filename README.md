@@ -211,7 +211,7 @@ leftoff never sends anything about you or your work to anyone: no tracking, no a
 <details>
 <summary>The AI doesn't seem to know where we left off</summary>
 
-The full note goes to the AI. Your screen shows only a short version: under the leftoff logo when Claude Code starts, and under your first message in Copilot CLI (Copilot shows it only once you've written something). Ask the AI "where did we leave off?" to check. leftoff needs one finished session in that project first. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
+The full note goes to the AI. Your screen shows only a short version: under the leftoff logo when Claude Code starts, and under your first message in Copilot CLI (Copilot shows it only once you've written something). That line also says when something is in the way, for example when the server can't be reached, or that this AI tool has no earlier session in that folder yet. Ask the AI "where did we leave off?" to check. leftoff needs one finished session in that project first. Each AI tool has its own memory: what Copilot saved isn't shown to Claude Code until you turn on sharing for that project in the dashboard. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
 </details>
 
 <details>
@@ -230,6 +230,8 @@ Open **Settings → Search by meaning**: it says what went wrong. Click **Try ag
 <summary>A computer can't reach the server</summary>
 
 Open `https://<server address>:47475` in a browser on that computer. If it doesn't load, a firewall between them is probably blocking port 47475. Meanwhile nothing is lost: that computer keeps what it records and sends it when the server is reachable.
+
+If leftoff says **another program on this computer is opening leftoff's connection**, it's usually your antivirus scanning encrypted connections (for example Avast's Web Shield). It hands leftoff a copy of the server's certificate, and leftoff only trusts the exact certificate it paired with, so it refuses. In the antivirus, add an exception for the server's address (in Avast: **Menu → Settings → General → Exceptions → Add exception → Website / Domain**). An antivirus can decide this separately for each new leftoff version, so it may start after an update. If you set the server up again, its certificate really is new: run `leftoff pair` with a new code instead.
 </details>
 
 <details>

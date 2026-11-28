@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,6 +34,23 @@ type apiError struct {
 	Error string `json:"error"`
 }
 
+// APIError: the helper answered with an error. Message is its own words
+// (empty if it gave none).
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	if e.Message == "" {
+		return "leftoff: " + http.StatusText(e.Status)
+	}
+	return "leftoff: " + e.Message
+}
+
+// ErrPrivate: the folder is private, so there is no memory to show.
+var ErrPrivate = errors.New("leftoff: this folder is private; leftoff records nothing here")
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
@@ -58,10 +75,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if resp.StatusCode >= 300 {
 		var e apiError
 		_ = json.NewDecoder(io.LimitReader(resp.Body, maxErrorBody)).Decode(&e)
-		if e.Error == "" {
-			e.Error = resp.Status
-		}
-		return fmt.Errorf("leftoff: %s", e.Error)
+		return &APIError{Status: resp.StatusCode, Message: e.Error}
 	}
 	if out == nil {
 		return nil
@@ -78,9 +92,13 @@ func (c *Client) Health(ctx context.Context) error {
 func (c *Client) Resume(ctx context.Context, project, tool, session string) (string, error) {
 	q := url.Values{"project": {project}, "tool": {tool}, "session": {session}}
 	var out struct {
-		Text string `json:"text"`
+		Text    string `json:"text"`
+		Private bool   `json:"private"`
 	}
 	err := c.do(ctx, http.MethodGet, "/api/v1/resume?"+q.Encode(), nil, &out)
+	if err == nil && out.Private {
+		return "", ErrPrivate
+	}
 	return out.Text, err
 }
 

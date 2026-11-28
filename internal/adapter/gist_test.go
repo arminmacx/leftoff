@@ -37,3 +37,36 @@ func TestCardGistUpdate(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+func TestCardGistStatus(t *testing.T) {
+	// A folder's first session, and a card that couldn't be read.
+	g, ok := CardGist(WithStatus("", "app", NoEarlierSession))
+	if !ok || g.Head != "app" || g.Status != NoEarlierSession {
+		t.Fatalf("first session: %+v %v", g, ok)
+	}
+	// A card saved for outages starts with the status.
+	card := CardStatus + "the leftoff server at https://s:1 can't be reached right now; this is the memory saved 5 minutes ago\n" +
+		"leftoff memory · app · last session 2 hours ago\nStopped at: Fixed the cache"
+	if g, ok := CardGist(card); !ok || !strings.HasPrefix(g.Status, "the leftoff server") || g.Stopped != "Stopped at: Fixed the cache" {
+		t.Fatalf("saved card: %+v %v", g, ok)
+	}
+	if got := WithStatus(card, "app", "x"); strings.Count(got, cardHead) != 1 {
+		t.Fatalf("head added twice: %q", got)
+	}
+	if _, ok := CardGist(cardHead + "app\nAlso here: copilot-cli worked on this 1 hour ago"); ok {
+		t.Fatal("no session and no status still gave a gist")
+	}
+}
+
+// Only the status lines leftoff writes count: first, or last before an
+// update notice; a project's own "Status: draft" line elsewhere doesn't.
+func TestCardGistStatusPlace(t *testing.T) {
+	own := "src/a.go: Status: draft\nStatus: draft\n" + cardHead + "app\nAlso here: copilot-cli worked on this 1 hour ago\nDetails: leftoff MCP tools."
+	if _, ok := CardGist(own); ok {
+		t.Fatal("a project's own Status line counted")
+	}
+	hooked := WithStatus(cardHead+"app", "app", "x") + "\n" + cardUpdate + "leftoff 9.9.9 is out"
+	if g, ok := CardGist(hooked); !ok || g.Status != "x" || g.Update == "" {
+		t.Fatalf("status before an update notice: %+v %v", g, ok)
+	}
+}

@@ -408,7 +408,7 @@ func (srv *Server) resume(w http.ResponseWriter, r *http.Request) {
 		srv.fail(w, r, err)
 		return
 	} else if private {
-		writeJSON(w, http.StatusOK, map[string]string{"text": ""})
+		writeJSON(w, http.StatusOK, map[string]any{"text": "", "private": true})
 		return
 	}
 	srv.catchUp(r)

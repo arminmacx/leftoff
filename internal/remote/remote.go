@@ -157,6 +157,32 @@ func Unauthorized(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusUnauthorized
 }
 
+// Intercepted reports whether the server answered with another
+// certificate than the paired one (tlscert.MismatchError).
+func Intercepted(err error) bool {
+	var e *tlscert.MismatchError
+	return errors.As(err, &e)
+}
+
+// Problem says in plain words why the server at serverURL couldn't be
+// used, for the user: at session start, in the AI's memory tools and in
+// the log.
+func Problem(err error, serverURL string) string {
+	host := serverURL
+	if u, perr := url.Parse(serverURL); perr == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	switch {
+	case Intercepted(err):
+		return "another program on this computer is opening leftoff's connection to your server, so leftoff refuses it " +
+			"(often antivirus HTTPS scanning, such as Avast's Web Shield): add an exception for " + host + " there. " +
+			"If the server was set up again, pair this computer again with `leftoff pair`"
+	case Unauthorized(err):
+		return "the leftoff server at " + serverURL + " no longer accepts this computer: pair it again with `leftoff pair` and a new code"
+	}
+	return "the leftoff server at " + serverURL + " can't be reached right now"
+}
+
 // Rejected reports whether the server refused the request as malformed, so
 // sending it again can't help. Anything else (not found from an older
 // server, too large, too many requests) is worth sending again later.
@@ -284,7 +310,7 @@ func (c *Client) Forward(unreachable func(error)) http.Handler {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
-			json.NewEncoder(w).Encode(map[string]string{"error": "the leftoff server at " + c.base.Host + " can't be reached: " + err.Error()})
+			json.NewEncoder(w).Encode(map[string]string{"error": Problem(err, c.cfg.URL) + " (" + err.Error() + ")"})
 		},
 	}
 }

@@ -58,6 +58,8 @@ type Ingester struct {
 	mu       sync.Mutex
 	offline  atomic.Bool  // remote: the server didn't answer (logged once per outage)
 	retryAt  atomic.Int64 // remote: no sending before this (Unix ns); read by Offline
+	whyMu    sync.Mutex   // guards why
+	why      error        // remote: why the server didn't answer last time
 
 	smu        sync.RWMutex // guards the server's private folders below
 	serverPriv []string
@@ -119,19 +121,33 @@ func (in *Ingester) MarkOffline(err error) { in.wentOffline(err) }
 
 // wentOffline pauses sending for RemoteRetryEvery; the first time, it logs why.
 func (in *Ingester) wentOffline(err error) {
+	in.whyMu.Lock()
+	newKind := remote.Intercepted(err) && !remote.Intercepted(in.why) // worth saying even mid-outage
+	in.why = err
+	in.whyMu.Unlock()
 	in.retryAt.Store(time.Now().Add(RemoteRetryEvery).UnixNano())
-	if !in.offline.CompareAndSwap(false, true) {
+	if !in.offline.CompareAndSwap(false, true) && !newKind {
 		return
 	}
-	if remote.Unauthorized(err) {
+	switch {
+	case remote.Unauthorized(err):
 		in.log.Error("the leftoff server no longer accepts this computer; run leftoff pair with a new code (captured events wait here)", "err", err)
-	} else {
+	case remote.Intercepted(err):
+		in.log.Error(remote.Problem(err, in.remote.Config().URL)+" (captured events wait here)", "err", err)
+	default:
 		in.log.Warn("the leftoff server can't be reached; captured events wait here and are sent when it's back", "err", err)
 	}
 }
 
 // Offline reports whether the server didn't answer a moment ago.
 func (in *Ingester) Offline() bool { return time.Now().UnixNano() < in.retryAt.Load() }
+
+// OfflineErr is why the server didn't answer the last time it didn't.
+func (in *Ingester) OfflineErr() error {
+	in.whyMu.Lock()
+	defer in.whyMu.Unlock()
+	return in.why
+}
 
 // Private reports whether project is in this computer's private folders or
 // the server's (as last read).
@@ -164,7 +180,11 @@ func (in *Ingester) refreshServerPrivate(ctx context.Context) {
 	in.settingsAt = time.Now()
 	if err != nil {
 		if in.settingsOK || in.serverPriv == nil {
-			in.log.Warn("couldn't read the server's private folders; this computer's own are applied", "err", err)
+			msg := "couldn't read the server's private folders; this computer's own are applied"
+			if remote.Intercepted(err) {
+				msg += ": " + remote.Problem(err, in.remote.Config().URL)
+			}
+			in.log.Warn(msg, "err", err)
 		}
 		in.settingsOK = false
 		return
@@ -242,6 +262,9 @@ func (in *Ingester) send(ctx context.Context, b spool.Batch, evs []event.Event, 
 		if in.offline.CompareAndSwap(true, false) {
 			in.log.Info("the leftoff server answers again; sending what waited")
 		}
+		in.whyMu.Lock()
+		in.why = nil
+		in.whyMu.Unlock()
 		if res.Skipped > 0 {
 			in.log.Warn("unusable events skipped by the server", "batch", b.Name, "skipped", res.Skipped)
 		}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arminmacx/leftoff/internal/client"
 	"github.com/arminmacx/leftoff/internal/settings"
 )
 
@@ -99,5 +102,20 @@ func TestPrivateSubfolderViaCwd(t *testing.T) {
 	runHook(dir, []string{"claude-code", "UserPromptSubmit"})
 	if data, err := os.ReadFile(filepath.Join(dir, "spool", "active.jsonl")); err == nil && strings.Contains(string(data), "client data") {
 		t.Fatal("work inside a private subfolder was recorded")
+	}
+}
+
+func TestStartProblem(t *testing.T) {
+	if got := startProblem(&client.APIError{Status: http.StatusBadGateway, Message: "the leftoff server at https://s:1 can't be reached right now"}); got != "the leftoff server at https://s:1 can't be reached right now" {
+		t.Fatalf("helper's words: %q", got)
+	}
+	// Other answers (a local database error, a bare status) aren't shown.
+	for _, e := range []*client.APIError{{Status: http.StatusInternalServerError, Message: "database is locked"}, {Status: http.StatusBadGateway}} {
+		if got := startProblem(e); got != cardUnreadable {
+			t.Fatalf("%+v shown as %q", e, got)
+		}
+	}
+	if got := startProblem(fmt.Errorf("wrapped: %w", errors.New("dial tcp 127.0.0.1:47474: refused"))); !strings.Contains(got, "hook.log") {
+		t.Fatalf("other errors: %q", got)
 	}
 }

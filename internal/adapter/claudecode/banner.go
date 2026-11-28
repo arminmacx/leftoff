@@ -115,8 +115,8 @@ func logoLines() []string {
 }
 
 // StartBanner is what the user sees when a session starts: the leftoff
-// mark beside the card's gist in a terminal, one plain line elsewhere.
-// It is empty when the card has no earlier session.
+// mark beside the card's gist in a terminal, plain lines elsewhere. It is
+// empty when the card has neither an earlier session nor a status.
 func StartBanner(card string, color bool) string {
 	g, ok := adapter.CardGist(card)
 	if !ok {
@@ -124,7 +124,7 @@ func StartBanner(card string, color bool) string {
 	}
 	if !color {
 		lines := []string{savedMark + savedLabel + " · " + g.Head}
-		for _, l := range []string{g.Stopped, g.Open, g.Update} {
+		for _, l := range []string{g.Stopped, g.Open, g.Status, g.Update} {
 			if l != "" {
 				lines = append(lines, "  "+l)
 			}
@@ -137,6 +137,10 @@ func StartBanner(card string, color bool) string {
 			text = append(text, ansiDim+l+ansiReset)
 		}
 	}
+	for _, l := range wrap(g.Status, adapter.GistWidth) {
+		text = append(text, l)
+	}
+	indent := strings.Repeat(" ", len(logoPixels[0])/2) + logoSpace // lined up with the text
 	var b strings.Builder
 	b.WriteString("\n") // Claude Code puts its own label first; the mark starts below it
 	for i, l := range logoLines() {
@@ -148,8 +152,42 @@ func StartBanner(card string, color bool) string {
 			b.WriteString("\n")
 		}
 	}
-	if g.Update != "" { // below the mark, lined up with the text
-		b.WriteString("\n" + strings.Repeat(" ", len(logoPixels[0])/2) + logoSpace + ansiBold + fg(logoText) + g.Update + ansiReset)
+	for i := len(logoPixels) / 2; i < len(text); i++ { // what didn't fit beside the mark
+		b.WriteString("\n" + indent + text[i])
+	}
+	if g.Update != "" { // below the mark
+		b.WriteString("\n" + indent + ansiBold + fg(logoText) + g.Update + ansiReset)
 	}
 	return b.String()
+}
+
+// wrap cuts s into lines of at most width characters, at spaces (a longer
+// word, such as a long address, is cut too).
+func wrap(s string, width int) []string {
+	var lines []string
+	line := ""
+	var words []string
+	for _, w := range strings.Fields(s) {
+		for r := []rune(w); ; r = r[width:] {
+			if len(r) <= width {
+				words = append(words, string(r))
+				break
+			}
+			words = append(words, string(r[:width]))
+		}
+	}
+	for _, w := range words {
+		if line != "" && len([]rune(line))+1+len([]rune(w)) > width {
+			lines = append(lines, line)
+			line = ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += w
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return lines
 }
