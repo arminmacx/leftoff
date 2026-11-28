@@ -101,6 +101,21 @@ func connectCopilot(dir string, explicitDir bool, args []string) error {
 	return nil
 }
 
+// approveCopilotTools approves leftoff's read-only memory tools in Copilot
+// for folder, so sessions there stop asking (copilot.Approve), when the MCP
+// server Copilot knows as leftoff's is really leftoff.
+func approveCopilotTools(dataDir, folder string) error {
+	if !copilot.OwnMCPServer(dataDir, mcpName) {
+		return nil
+	}
+	file, err := copilot.PermissionsFile(dataDir)
+	if err != nil {
+		return err
+	}
+	_, err = copilot.Approve(file, copilot.Location(folder), mcpName, readOnlyMCPTools)
+	return err
+}
+
 func disconnectCopilot(dir string, args []string) error {
 	fs := flag.NewFlagSet("disconnect", flag.ContinueOnError)
 	hooksDir := fs.String("hooks-dir", "", "Copilot CLI hooks folder (default $COPILOT_HOME/hooks or ~/.copilot/hooks)")
@@ -118,6 +133,12 @@ func disconnectCopilot(dir string, args []string) error {
 	path := filepath.Join(hdir, copilot.HooksFileName)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	perms := filepath.Join(filepath.Dir(hdir), copilot.PermissionsFileName)
+	if changed, err := copilot.RemoveApprovals(perms, mcpName, readOnlyMCPTools); err != nil {
+		fmt.Println("couldn't take leftoff's approvals out of", perms+":", err)
+	} else if changed {
+		fmt.Println("leftoff's tool approvals removed from", perms)
 	}
 	if err := copilot.RememberHooksDir(dir, ""); err != nil {
 		return err

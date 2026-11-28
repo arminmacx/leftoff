@@ -26,7 +26,6 @@ const (
 	resumeEditedScan  = 50 // edited paths read before noise is filtered, so "(+N more)" stays right
 	resumeUncommitted = 5
 	resumeNotes       = 5
-	resumeOtherTools  = 2
 	resumeCommits     = 3 // commits of the last session, newest first
 )
 
@@ -197,20 +196,8 @@ GROUP BY path ORDER BY max(id) DESC LIMIT ?`,
 		shown++
 	}
 
-	var others []otherTool
-	if !shared { // when shared, other tools' work is already in the card
-		others, err = s.otherTools(ctx, userID, projectID, o.Tool, lastAt)
-		if err != nil {
-			return "", err
-		}
-	}
-	for _, ot := range others {
-		noteWord := "notes"
-		if ot.notes == 1 {
-			noteWord = "note"
-		}
-		add(20, "Also here: %s worked on this %s (%d %s; not shared with this tool — sharing can be turned on in the leftoff dashboard)", ot.tool, ago(now, ot.lastAt), ot.notes, noteWord)
-	}
+	// Other tools' work stays out of the card unless the project is shared
+	// (owner, 2026-11-28: telling the AI about it made it urge sharing).
 
 	if len(lines) == 0 {
 		return "", nil
@@ -333,38 +320,6 @@ ORDER BY created_at DESC, id DESC LIMIT ?`, userID, projectID, tool, tool, TypeC
 			return nil, err
 		}
 		out = append(out, n)
-	}
-	return out, rows.Err()
-}
-
-type otherTool struct {
-	tool   string
-	lastAt time.Time
-	notes  int
-}
-
-// otherTools lists other tools that worked in the project more recently
-// than this tool's last session (names and counts only; no content).
-func (s *Store) otherTools(ctx context.Context, userID, projectID int64, tool string, since int64) ([]otherTool, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT s.tool, max(s.last_at),
-       (SELECT count(*) FROM notes n WHERE n.user_id = s.user_id AND n.project_id = s.project_id AND n.tool = s.tool)
-FROM sessions s WHERE s.user_id = ? AND s.project_id = ? AND s.tool <> ?
-GROUP BY s.tool HAVING max(s.last_at) > ? ORDER BY max(s.last_at) DESC LIMIT ?`,
-		userID, projectID, tool, since, resumeOtherTools)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []otherTool
-	for rows.Next() {
-		var ot otherTool
-		var at int64
-		if err := rows.Scan(&ot.tool, &at, &ot.notes); err != nil {
-			return nil, err
-		}
-		ot.lastAt = time.UnixMilli(at)
-		out = append(out, ot)
 	}
 	return out, rows.Err()
 }

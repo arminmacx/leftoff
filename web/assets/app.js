@@ -692,9 +692,9 @@ function readout(text) {
       add("Notes", h("li", {}, h("a", { href: noteHref(note[1]) }, rich(note[3])), h("span", { class: "muted" }, ", " + (TYPE_LABEL[note[2]] || note[2]).toLowerCase())));
       continue;
     }
-    const m = line.match(/^(Asked|Stopped at|Open tasks|Still failing|Edited|Uncommitted|Also here): (.*)$/);
+    const m = line.match(/^(Asked|Stopped at|Open tasks|Still failing|Edited|Uncommitted): (.*)$/);
     if (!m) { add("Other", h("li", {}, line)); continue; }
-    const label = { "Also here": "Other tools" }[m[1]] || m[1];
+    const label = m[1];
     if (m[1] === "Open tasks") m[2].split("; ").forEach((t) => add(label, h("li", {}, t)));
     else add(label, h("li", {}, rich(m[2])));
   }

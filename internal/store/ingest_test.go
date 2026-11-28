@@ -177,7 +177,6 @@ func TestResumeCard(t *testing.T) {
 		"Still failing: `go test ./api` — limit_test.go:12: want 429",
 		"Edited: api/limit.go",
 		"Uncommitted: api/limit.go",
-		"Also here: codex-cli",
 		"Details: leftoff MCP tools",
 	} {
 		if !strings.Contains(card, want) {
@@ -190,8 +189,8 @@ func TestResumeCard(t *testing.T) {
 	if strings.Contains(card, "Write limiter") {
 		t.Error("completed task shown as open")
 	}
-	if strings.Contains(card, "something else") {
-		t.Error("another tool's content leaked into the card (sharing is off)")
+	if strings.Contains(card, "something else") || strings.Contains(card, "codex-cli") {
+		t.Error("another tool's work shows in the card (sharing is off)")
 	}
 	if len(card) > MaxResumeChars {
 		t.Errorf("card is %d chars, budget %d", len(card), MaxResumeChars)

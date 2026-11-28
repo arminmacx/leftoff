@@ -32,6 +32,19 @@ type mcpServer struct {
 	dir, addr, tool, project string
 }
 
+// readOnlyMCPTools only read leftoff's memory (Copilot approves them per
+// folder: copilot.Approve).
+var readOnlyMCPTools = []string{"resume", "search", "get", "timeline"}
+
+// Tool annotations (MCP): the memory tools only read leftoff's memory;
+// save only adds to it. Neither reaches outside leftoff.
+var (
+	closedWorld  = false
+	additiveOnly = false
+	readOnlyTool = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}
+	saveTool     = &mcp.ToolAnnotations{DestructiveHint: &additiveOnly, OpenWorldHint: &closedWorld}
+)
+
 func (m *mcpServer) client(ctx context.Context) (*client.Client, error) {
 	if err := helper.Ensure(ctx, m.dir, m.addr, MCPCallTimeout); err != nil {
 		return nil, err
@@ -111,7 +124,8 @@ func mcpCommand(dir string, args []string) error {
 	server := mcp.NewServer(&mcp.Implementation{Name: "leftoff", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "resume",
-		Description: "Where the last session in this project stopped: goal, last message, open tasks, failing commands, recent notes. Call first if no leftoff memory was given at session start.",
+		Annotations: readOnlyTool,
+		Description: "Where the last session in this project stopped: goal, last message, open tasks, failing commands, recent notes. Only needed when no leftoff memory was given at session start: it returns that same memory.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ resumeIn) (*mcp.CallToolResult, any, error) {
 		c, err := m.client(ctx)
 		if err != nil {
@@ -131,6 +145,7 @@ func mcpCommand(dir string, args []string) error {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "search",
+		Annotations: readOnlyTool,
 		Description: "Search this project's memory. Returns one compact line per note (ID, type, date, title); fetch full notes with get.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
 		c, err := m.client(ctx)
@@ -149,6 +164,7 @@ func mcpCommand(dir string, args []string) error {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get",
+		Annotations: readOnlyTool,
 		Description: "Full text of notes by ID. Ask for several IDs in one call.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getIn) (*mcp.CallToolResult, any, error) {
 		c, err := m.client(ctx)
@@ -177,6 +193,7 @@ func mcpCommand(dir string, args []string) error {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "timeline",
+		Annotations: readOnlyTool,
 		Description: "Notes written just before and after a given note in the same project, oldest first.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in timelineIn) (*mcp.CallToolResult, any, error) {
 		c, err := m.client(ctx)
@@ -198,6 +215,7 @@ func mcpCommand(dir string, args []string) error {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "save",
+		Annotations: saveTool,
 		Description: "Save something worth remembering in this project's memory (a decision, a gotcha, a fact about the code).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveIn) (*mcp.CallToolResult, any, error) {
 		c, err := m.client(ctx)

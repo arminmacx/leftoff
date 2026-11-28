@@ -120,6 +120,8 @@ The installer does this for you. Each tool keeps its own memory per project; swi
 
 In Claude Code, leftoff is a plugin. You see it in `/plugin`, and in the desktop app under **+ › Plugins › Manage plugins**, where you can turn it off and on again.
 
+Copilot CLI asks before the AI uses any tool from another program, folder by folder. leftoff approves its four memory tools that only read (`resume`, `search`, `get`, `timeline`) in Copilot for each folder where you start a Copilot session, so from your second session in a folder Copilot no longer asks about them. Saving a note (`save`) still asks. `leftoff disconnect copilot-cli` takes approvals for those four tools out of every folder again, including any you gave Copilot yourself.
+
 ## Use it on several computers
 
 If you code on more than one computer, run a leftoff server once and connect every computer to it. They all share one memory. The server runs in Docker, on one of your computers or on a home server.

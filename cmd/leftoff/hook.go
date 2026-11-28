@@ -100,6 +100,15 @@ func runHook(dir string, args []string) error {
 		// The user learns how the memory stands, in the tools that can show
 		// it: what stops it, or that this folder has none yet.
 		name := path.Base(store.NormalizeProject(events[0].Project))
+		if ad.ID() == copilot.Tool { // doesn't need the helper
+			folder := call.Cwd
+			if folder == "" {
+				folder = events[0].Project
+			}
+			if err := approveCopilotTools(dir, folder); err != nil {
+				logHookError(dir, args, err)
+			}
+		}
 		if err := helper.Ensure(ctx, dir, addr, ResumeWait); err != nil {
 			logHookError(dir, args, err)
 			return writeStart(ad, adapter.WithStatus("", name, helperDidntStart), prefs)
