@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 // FileName is the settings file inside the data folder.
@@ -28,6 +29,24 @@ type Settings struct {
 	// MeaningSearchOff turns off search by meaning: no notes are indexed
 	// and searches use keywords only. On by default.
 	MeaningSearchOff bool `json:"meaning_search_off"`
+	// HelperIdleMinutes is how long the background helper waits, unused,
+	// before it quits (the next AI tool use starts it again). 0 means
+	// DefaultHelperIdle; below 0 it never quits.
+	HelperIdleMinutes int `json:"helper_idle_minutes,omitempty"`
+}
+
+// DefaultHelperIdle is how long the background helper stays without use.
+const DefaultHelperIdle = 30 * time.Minute
+
+// HelperIdle is how long the helper stays without use; 0 means it never quits.
+func (s Settings) HelperIdle() time.Duration {
+	switch {
+	case s.HelperIdleMinutes < 0:
+		return 0
+	case s.HelperIdleMinutes == 0:
+		return DefaultHelperIdle
+	}
+	return time.Duration(s.HelperIdleMinutes) * time.Minute
 }
 
 var mu sync.Mutex // one writer at a time within a process

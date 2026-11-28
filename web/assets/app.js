@@ -14,6 +14,7 @@ const TOAST_ERROR_MS = 6000;
 const ACTIVITY_SHOWN = 5;       // newest notes in the overview's activity panel
 const RECENT_MS = 86400000;     // a project active within this time gets a green dot
 const SERVER_POLL_MS = 3000;    // server mode: how often the set-up page and a shown pairing code check for the new device
+const KEEPALIVE_MS = 60000;     // tells the background helper the dashboard is open, so it doesn't quit while idle
 
 // ---------- DOM builder ----------
 function h(tag, props, ...kids) {
@@ -1104,3 +1105,4 @@ themeBtn.addEventListener("click", () => {
 });
 drawTheme();
 render();
+setInterval(() => fetch("/api/v1/health", { cache: "no-store" }).catch(() => { /* next one tries again */ }), KEEPALIVE_MS);

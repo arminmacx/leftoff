@@ -29,7 +29,7 @@ func connectedTools(dir string) []tool {
 		switch t.id {
 		case claudecode.Tool:
 			if p, err := claudecode.SettingsPath(); err == nil {
-				on = claudecode.Connected(p)
+				on = claudecode.Connected(p) || claudecode.HasPlugin(p) // turned off counts: it is still there
 			}
 		case copilot.Tool:
 			if p, err := copilot.ConnectedHooksDir(dir); err == nil {

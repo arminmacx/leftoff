@@ -138,3 +138,40 @@ func TestOversizeLineRejected(t *testing.T) {
 		t.Fatal("oversize line accepted")
 	}
 }
+
+func TestEmpty(t *testing.T) {
+	sp, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	empty := func() bool {
+		ok, err := sp.Empty()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !empty() {
+		t.Fatal("a new spool is empty")
+	}
+	if err := sp.Append(ctx, event.Event{V: 1, Tool: "t", Session: "s", Project: "/p", Kind: event.UserPrompt}); err != nil {
+		t.Fatal(err)
+	}
+	if empty() {
+		t.Fatal("a new event waits")
+	}
+	batches, err := sp.Claim(ctx)
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("claim %v %v", batches, err)
+	}
+	if empty() {
+		t.Fatal("a pending batch waits")
+	}
+	if err := sp.Done(batches[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !empty() {
+		t.Fatal("nothing waits once the batch is done")
+	}
+}

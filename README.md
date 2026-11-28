@@ -116,6 +116,8 @@ What you'll find there:
 
 The installer does this for you. Each tool keeps its own memory per project; switch on sharing on a project's page and they all read the same one.
 
+In Claude Code, leftoff is a plugin. You see it in `/plugin`, and in the desktop app under **+ › Plugins › Manage plugins**, where you can turn it off and on again.
+
 ## Use it on several computers
 
 If you code on more than one computer, run a leftoff server once and connect every computer to it. They all share one memory. The server runs in Docker, on one of your computers or on a home server.
@@ -206,7 +208,7 @@ leftoff never sends anything to anyone: no tracking, no account, no update check
 <details>
 <summary>The AI doesn't seem to know where we left off</summary>
 
-The note goes to the AI, not to your screen, so ask it "where did we leave off?". leftoff needs one finished session in that project first. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
+The full note goes to the AI. Your screen shows only a short version: under the leftoff logo when Claude Code starts, and under your first message in Copilot CLI (Copilot shows it only once you've written something). Ask the AI "where did we leave off?" to check. leftoff needs one finished session in that project first. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
 </details>
 
 <details>
@@ -256,7 +258,7 @@ It disconnects your AI tools and removes leftoff. It asks before deleting your m
 <details>
 <summary>How it works under the hood</summary>
 
-Each AI tool calls leftoff through its hooks while you work. The hook writes the event to a file and returns in about 3 ms, so your tool never waits. A small background program reads those events every second and turns them into notes with plain rules: a turn that changed files becomes a change, a test that failed and then passed becomes a bug fix, an answer you gave becomes a decision, a commit becomes a commit note. Everything is stored in SQLite. When a session starts, leftoff builds the short note from the last session and the most useful notes. Search by meaning uses a small built-in model (all-MiniLM-L6-v2, 23 MB) that runs only while it's needed. Connected tools also get four memory tools they can use on their own: `search`, `get`, `timeline` and `save`.
+Each AI tool calls leftoff through its hooks while you work. The hook writes the event to a file and returns in about 3 ms, so your tool never waits. A small background program reads those events every second and turns them into notes with plain rules: a turn that changed files becomes a change, a test that failed and then passed becomes a bug fix, an answer you gave becomes a decision, a commit becomes a commit note. Everything is stored in SQLite. When a session starts, leftoff builds the short note from the last session and the most useful notes. Search by meaning uses a small built-in model (all-MiniLM-L6-v2, 23 MB) that runs only while it's needed. The background program quits after 30 minutes without use, so it takes no memory while you're away, and starts again the moment your AI tool does something. To change the 30 minutes, put `"helper_idle_minutes": 60` (or `-1` to keep it running) in `settings.json` in leftoff's data folder. Connected tools also get four memory tools they can use on their own: `search`, `get`, `timeline` and `save`.
 </details>
 
 <details>

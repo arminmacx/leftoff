@@ -1,0 +1,193 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
+)
+
+// leftoff reaches Claude Code as a plugin, so it is listed, and can be
+// turned off, in /plugin and in the desktop app (Plugins > Manage
+// plugins). The plugin lives in a marketplace in leftoff's data folder;
+// Claude Code finds it through two entries in its user settings and
+// installs it at its next start, with or without the claude command
+// (verified with Claude Code 2.1.332: hooks and MCP run, turning the
+// plugin off stops both, a new version is picked up at start).
+const (
+	pluginDirName   = "claude-plugin" // in the data folder
+	marketplaceName = "leftoff"
+	pluginName      = "leftoff"
+	pluginID        = claudecode.PluginID // pluginName@marketplaceName
+	pluginBlurb     = "Memory for your AI coding sessions: each new session picks up where the last one stopped."
+)
+
+// claudeHook is leftoff's handler for one Claude Code hook event.
+func claudeHook(exe string, dataArgs []string, ev string) map[string]any {
+	timeout := otherHookTimeoutSec
+	if ev == "SessionStart" {
+		timeout = sessionStartTimeoutSec
+	}
+	if runtime.GOOS == "windows" {
+		// Windows runs a shell-form hook in Git Bash, or PowerShell
+		// without it, where a bash-quoted path breaks. The exec form
+		// (program and arguments, no shell) avoids that; verified with
+		// Claude Code 2.1.332. Elsewhere the shell form, which every
+		// version runs, stays (SPEC.md §5.3b).
+		args := append(append([]any{}, anys(dataArgs)...), "hook", claudecode.Tool, ev)
+		return map[string]any{"type": "command", "command": exe, "args": args, "timeout": timeout}
+	}
+	prefix := quoteArg(exe)
+	for _, a := range dataArgs {
+		prefix += " " + quoteArg(a)
+	}
+	return map[string]any{"type": "command", "command": prefix + hookMarker + ev, "timeout": timeout}
+}
+
+func anys(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
+}
+
+// writePlugin writes the marketplace with leftoff's plugin into the data
+// folder and returns the marketplace folder. The plugin's version is
+// leftoff's, so Claude Code takes the new files after an update.
+func writePlugin(dir, exe string, dataArgs []string, withMCP bool) (string, error) {
+	root := filepath.Join(dir, pluginDirName)
+	plugin := filepath.Join(root, pluginName)
+	hooks := map[string]any{}
+	for _, ev := range claudecode.Events {
+		hooks[ev] = []any{map[string]any{"hooks": []any{claudeHook(exe, dataArgs, ev)}}}
+	}
+	var mcpConfig map[string]any
+	if withMCP {
+		mcpConfig = map[string]any{"mcpServers": map[string]any{mcpName: map[string]any{
+			"command": exe, "args": append(append([]string{}, dataArgs...), "mcp", "-tool", claudecode.Tool),
+		}}}
+	}
+	// Claude Code keeps a copy per version, so the version also names what
+	// the hooks and MCP server run: connecting again with another program
+	// path, data folder or MCP choice then reaches Claude Code too.
+	content, err := json.Marshal([]any{hooks, mcpConfig})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(content)
+	files := map[string]any{
+		filepath.Join(root, ".claude-plugin", "marketplace.json"): map[string]any{
+			"name":    marketplaceName,
+			"owner":   map[string]any{"name": "leftoff"},
+			"plugins": []any{map[string]any{"name": pluginName, "source": "./" + pluginName, "description": pluginBlurb}},
+		},
+		filepath.Join(plugin, ".claude-plugin", "plugin.json"): map[string]any{
+			"name": pluginName, "version": version + "+" + hex.EncodeToString(sum[:4]), "description": pluginBlurb,
+			"author": map[string]any{"name": "leftoff"},
+		},
+		filepath.Join(plugin, "hooks", "hooks.json"): map[string]any{"hooks": hooks},
+	}
+	mcp := filepath.Join(plugin, ".mcp.json")
+	if withMCP {
+		files[mcp] = mcpConfig
+	} else if err := os.Remove(mcp); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	for path, v := range files {
+		data, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+// addPlugin points Claude Code's settings at the marketplace and turns
+// the plugin on, unless the user turned it off (then it stays off).
+// It reports whether the plugin is on.
+func addPlugin(settings map[string]any, root string) bool {
+	markets, _ := settings["extraKnownMarketplaces"].(map[string]any)
+	if markets == nil {
+		markets = map[string]any{}
+	}
+	markets[marketplaceName] = map[string]any{"source": map[string]any{"source": "directory", "path": root}}
+	settings["extraKnownMarketplaces"] = markets
+	enabled, _ := settings["enabledPlugins"].(map[string]any)
+	if enabled == nil {
+		enabled = map[string]any{}
+	}
+	if on, set := enabled[pluginID].(bool); set && !on {
+		settings["enabledPlugins"] = enabled
+		return false
+	}
+	enabled[pluginID] = true
+	settings["enabledPlugins"] = enabled
+	return true
+}
+
+// removePlugin drops the plugin's settings entries.
+func removePlugin(settings map[string]any) {
+	for _, key := range []string{"extraKnownMarketplaces", "enabledPlugins"} {
+		m, _ := settings[key].(map[string]any)
+		if m == nil {
+			continue
+		}
+		delete(m, marketplaceName)
+		delete(m, pluginID)
+		if len(m) == 0 {
+			delete(settings, key)
+		}
+	}
+}
+
+// removeOldClaudeSetup drops what leftoff added before it was a plugin:
+// its hooks in the settings and its MCP server registered with the claude
+// command (each would otherwise run twice). The claude command is only
+// asked for the user's own settings.
+func removeOldClaudeSetup(settings map[string]any, ownSettings bool) {
+	if hooks, ok := settings["hooks"].(map[string]any); ok {
+		for ev, v := range hooks {
+			if groups := withoutOurHooks(v); len(groups) == 0 {
+				delete(hooks, ev)
+			} else {
+				hooks[ev] = groups
+			}
+		}
+		if len(hooks) == 0 {
+			delete(settings, "hooks")
+		}
+	}
+	if !ownSettings {
+		return
+	}
+	if claude, err := exec.LookPath("claude"); err == nil {
+		_ = exec.Command(claude, "mcp", "remove", "--scope", "user", mcpName).Run() // fine if it wasn't there
+	}
+}
+
+// uninstallPlugin asks the claude command, when there is one, to forget
+// the plugin and its marketplace, so nothing is left in its own records.
+func uninstallPlugin() {
+	claude, err := exec.LookPath("claude")
+	if err != nil {
+		fmt.Println("Claude Code may still list leftoff: remove it in /plugin, or in the desktop app under Plugins > Manage plugins")
+		return
+	}
+	if exec.Command(claude, "plugin", "uninstall", pluginID, "--scope", "user").Run() == nil {
+		fmt.Println("plugin removed from Claude Code")
+	}
+	_ = exec.Command(claude, "plugin", "marketplace", "remove", marketplaceName).Run()
+}

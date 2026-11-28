@@ -112,70 +112,32 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	prefix := quoteArg(exe)
+	var dataArgs []string
 	if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
-		prefix += " -data-dir " + quoteArg(dir)
+		dataArgs = []string{"-data-dir", dir}
 	}
-
 	settings, err := readSettings(path)
 	if err != nil {
 		return err
 	}
-	hooks, _ := settings["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
+	root, err := writePlugin(dir, exe, dataArgs, !*noMCP)
+	if err != nil {
+		return err
 	}
-	for _, ev := range claudecode.Events {
-		timeout := otherHookTimeoutSec
-		if ev == "SessionStart" {
-			timeout = sessionStartTimeoutSec
-		}
-		groups := withoutOurHooks(hooks[ev])
-		handler := map[string]any{"type": "command", "command": prefix + hookMarker + ev, "timeout": timeout}
-		if runtime.GOOS == "windows" {
-			// Windows runs a shell-form hook in Git Bash, or PowerShell
-			// without it, where a bash-quoted path breaks. The exec form
-			// (program and arguments, no shell) avoids that; verified with
-			// Claude Code 2.1.332. Elsewhere the shell form, which every
-			// version runs, stays (SPEC.md §5.3b).
-			args := []any{}
-			if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
-				args = append(args, "-data-dir", dir)
-			}
-			handler = map[string]any{"type": "command", "command": exe, "args": append(args, "hook", claudecode.Tool, ev), "timeout": timeout}
-		}
-		groups = append(groups, map[string]any{"hooks": []any{handler}})
-		hooks[ev] = groups
-	}
-	settings["hooks"] = hooks
+	removeOldClaudeSetup(settings, *settingsPath == "")
+	on := addPlugin(settings, root)
 	backup, err := writeSettings(path, settings)
 	if err != nil {
 		return err
 	}
-	fmt.Println("hooks added to", path)
+	fmt.Println("leftoff added to Claude Code as a plugin (settings:", path+")")
 	if backup != "" {
 		fmt.Println("previous settings saved as", backup)
 	}
-
-	if *noMCP {
+	if !on {
+		fmt.Println("the plugin is turned off in Claude Code; turn it on in /plugin, or in the desktop app under Plugins > Manage plugins")
 		return nil
 	}
-	claude, err := exec.LookPath("claude")
-	if err != nil {
-		fmt.Println("the claude command was not found; register the MCP server yourself with:")
-		fmt.Printf("  claude mcp add --scope user %s -- %s mcp -tool %s\n", mcpName, prefix, claudecode.Tool)
-		return nil
-	}
-	_ = exec.Command(claude, "mcp", "remove", "--scope", "user", mcpName).Run() // fine if it wasn't there
-	mcpArgs := []string{"mcp", "add", "--scope", "user", mcpName, "--", exe}
-	if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
-		mcpArgs = append(mcpArgs, "-data-dir", dir)
-	}
-	mcpArgs = append(mcpArgs, "mcp", "-tool", claudecode.Tool)
-	if out, err := exec.Command(claude, mcpArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("registering the MCP server failed: %v: %s", err, out)
-	}
-	fmt.Println("MCP server registered with Claude Code as", mcpName)
 	fmt.Println("restart Claude Code to start using leftoff")
 	return nil
 }
@@ -210,6 +172,12 @@ func disconnectCommand(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *settingsPath == "" {
+		uninstallPlugin()
+		if settings, err = readSettings(path); err != nil { // the claude command rewrote it
+			return err
+		}
+	}
 	if hooks, ok := settings["hooks"].(map[string]any); ok {
 		for ev, v := range hooks {
 			groups := withoutOurHooks(v)
@@ -223,10 +191,16 @@ func disconnectCommand(dir string, args []string) error {
 			delete(settings, "hooks")
 		}
 	}
+	removePlugin(settings)
 	if _, err := writeSettings(path, settings); err != nil {
 		return err
 	}
-	fmt.Println("hooks removed from", path)
+	if *settingsPath == "" { // other settings files may still use the plugin
+		if err := os.RemoveAll(filepath.Join(dir, pluginDirName)); err != nil {
+			return err
+		}
+	}
+	fmt.Println("leftoff removed from", path)
 	if *settingsPath == "" {
 		if claude, err := exec.LookPath("claude"); err == nil {
 			if exec.Command(claude, "mcp", "remove", "--scope", "user", mcpName).Run() == nil {

@@ -166,6 +166,7 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 	serverMode := fs.Bool("server", false, "run as the LAN server: HTTPS, admin login and device keys (SPEC.md §3a)")
 	logFile := fs.String("log-file", "", "append logs to this file instead of stderr")
 	quietIfRunning := fs.Bool("quiet-if-running", false, "exit without error if leftoff already runs (used when hooks start it)")
+	exitIdle := fs.Bool("exit-when-idle", false, "quit after a while without use, as the background helper does (settings: helper_idle_minutes)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -202,11 +203,18 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 			return err
 		}
 		if paired {
-			return serveDevice(ctx, stop, dir, *addr, cfg, *quietIfRunning, logger)
+			return serveDevice(ctx, stop, dir, *addr, cfg, *quietIfRunning, *exitIdle && !*serverMode, logger)
 		}
 	}
 
 	s, err := store.Open(ctx, store.Options{Dir: dir, Logger: logger})
+	// A helper that is shutting down no longer answers but still holds the
+	// folder for a moment: wait for it rather than leave the hook without one.
+	for wait := time.Now().Add(lockRetryFor); errors.Is(err, store.ErrLocked) && *quietIfRunning &&
+		!helper.Listening(*addr) && time.Now().Before(wait); {
+		time.Sleep(helper.PollEvery)
+		s, err = store.Open(ctx, store.Options{Dir: dir, Logger: logger})
+	}
 	if errors.Is(err, store.ErrLocked) && *quietIfRunning {
 		return nil
 	}
@@ -225,9 +233,10 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 
 	var workers sync.WaitGroup
 	var drain func(context.Context) error
+	var sp *spool.Spool
 	if !*serverMode {
 		// The server has no spool of its own: helpers send their batches.
-		sp, err := spool.Open(dir)
+		sp, err = spool.Open(dir)
 		if err != nil {
 			return err
 		}
@@ -267,6 +276,12 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 		workers.Wait()
 		return err
 	}
+	used := newActivity()
+	ln = used.listener(ln)
+	if *exitIdle && !*serverMode {
+		workers.Add(1)
+		go func() { defer workers.Done(); exitWhenIdle(ctx, dir, used, sp.Empty, stop, logger) }()
+	}
 	apiServer := api.New(s, logger, version, drain, web.Files)
 	if !*serverMode {
 		apiServer.WithStop(stop)
@@ -276,7 +291,7 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 		ln = tls.NewListener(ln, tlsConfig)
 	}
 	httpServer := &http.Server{
-		Handler:           apiServer.Handler(),
+		Handler:           used.handler(apiServer.Handler()),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,

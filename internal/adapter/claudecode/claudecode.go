@@ -299,7 +299,29 @@ func SettingsPath() (string, error) {
 	return filepath.Join(home, ".claude", "settings.json"), nil
 }
 
-// Connected reports whether leftoff's hooks are in the settings file.
+// PluginID is leftoff's plugin in Claude Code ("name@marketplace").
+const PluginID = "leftoff@leftoff"
+
+// HasPlugin reports whether the settings file names leftoff's plugin at
+// all, turned on or off (for removing it).
+func HasPlugin(settingsPath string) bool {
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return false
+	}
+	var s map[string]any
+	if json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	plugins, _ := s["enabledPlugins"].(map[string]any)
+	markets, _ := s["extraKnownMarketplaces"].(map[string]any)
+	_, enabled := plugins[PluginID] // nil maps read as empty
+	_, market := markets["leftoff"]
+	return enabled || market
+}
+
+// Connected reports whether leftoff is on in the settings file: its
+// plugin turned on, or (before it was a plugin) its hooks.
 func Connected(settingsPath string) bool {
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -312,6 +334,11 @@ func Connected(settingsPath string) bool {
 	var s map[string]any
 	if json.Unmarshal(data, &s) != nil {
 		return false
+	}
+	if plugins, ok := s["enabledPlugins"].(map[string]any); ok {
+		if on, _ := plugins[PluginID].(bool); on {
+			return true
+		}
 	}
 	events, _ := s["hooks"].(map[string]any)
 	for _, groups := range events {

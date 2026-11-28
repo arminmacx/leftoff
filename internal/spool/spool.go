@@ -149,6 +149,18 @@ func (s *Spool) Claim(ctx context.Context) ([]Batch, error) {
 	return s.list(pendingDir)
 }
 
+// Empty reports whether nothing waits to be ingested or sent: no new
+// events and no pending batches.
+func (s *Spool) Empty() (bool, error) {
+	if info, err := os.Stat(filepath.Join(s.dir, activeName)); err == nil && info.Size() > 0 {
+		return false, nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	pending, err := s.list(pendingDir)
+	return len(pending) == 0, err
+}
+
 func (s *Spool) list(sub string) ([]Batch, error) {
 	entries, err := os.ReadDir(filepath.Join(s.dir, sub))
 	if err != nil {

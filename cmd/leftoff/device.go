@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 
 	"github.com/arminmacx/leftoff/internal/api"
+	"github.com/arminmacx/leftoff/internal/helper"
 	"github.com/arminmacx/leftoff/internal/ingest"
 	"github.com/arminmacx/leftoff/internal/remote"
 	"github.com/arminmacx/leftoff/internal/spool"
@@ -22,10 +23,16 @@ import (
 // serveDevice runs the helper on a computer paired with a server
 // (SPEC.md §3b): no local database, no search model; the spool's batches
 // go to the server and reads are forwarded there.
-func serveDevice(ctx context.Context, stop context.CancelFunc, dir, addr string, cfg remote.Config, quietIfRunning bool, logger *slog.Logger) error {
+func serveDevice(ctx context.Context, stop context.CancelFunc, dir, addr string, cfg remote.Config, quietIfRunning, exitIdle bool, logger *slog.Logger) error {
 	// One helper per data folder, as in local mode (same lock file).
 	lock := flock.New(filepath.Join(dir, store.LockFileName))
 	ok, err := lock.TryLock()
+	// Wait for a helper that is shutting down, as in local mode.
+	for wait := time.Now().Add(lockRetryFor); err == nil && !ok && quietIfRunning &&
+		!helper.Listening(addr) && time.Now().Before(wait); {
+		time.Sleep(helper.PollEvery)
+		ok, err = lock.TryLock()
+	}
 	if err != nil {
 		return err
 	}
@@ -60,8 +67,15 @@ func serveDevice(ctx context.Context, stop context.CancelFunc, dir, addr string,
 		workers.Wait()
 		return err
 	}
+	used := newActivity()
+	ln = used.listener(ln)
+	if exitIdle {
+		// Batches the server hasn't taken yet keep the helper running.
+		workers.Add(1)
+		go func() { defer workers.Done(); exitWhenIdle(ctx, dir, used, sp.Empty, stop, logger) }()
+	}
 	httpServer := &http.Server{
-		Handler:           api.Relay(rc, ingester, dir, version, stop, logger),
+		Handler:           used.handler(api.Relay(rc, ingester, dir, version, stop, logger)),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,

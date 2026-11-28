@@ -26,8 +26,9 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 }`
 	os.WriteFile(path, []byte(original), 0o640)
 
-	for i := 0; i < 2; i++ { // connecting twice must not duplicate hooks
-		if err := connectCommand(t.TempDir(), true, []string{"claude-code", "-settings", path, "-no-mcp"}); err != nil {
+	dataDir := t.TempDir()
+	for i := 0; i < 2; i++ { // connecting twice must not duplicate anything
+		if err := connectCommand(dataDir, true, []string{"claude-code", "-settings", path, "-no-mcp"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,9 +43,28 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 { // Windows has no Unix modes
 		t.Errorf("file mode changed to %v", info.Mode().Perm())
 	}
-	// One leftoff handler per event, in exec form (the older shell-form one replaced).
+	// The older hook in the settings is gone: the plugin's hooks run instead.
+	if strings.Contains(string(data), hookMarker) {
+		t.Fatalf("old leftoff hook left in the settings: %s", data)
+	}
+	market, _ := got["extraKnownMarketplaces"].(map[string]any)[marketplaceName].(map[string]any)
+	if src, _ := market["source"].(map[string]any); src["source"] != "directory" || src["path"] != filepath.Join(dataDir, pluginDirName) {
+		t.Fatalf("marketplace entry: %v", market)
+	}
+	if on, _ := got["enabledPlugins"].(map[string]any)[pluginID].(bool); !on {
+		t.Fatalf("plugin not turned on: %s", data)
+	}
+	var plugin map[string]any
+	pluginHooks, _ := os.ReadFile(filepath.Join(dataDir, pluginDirName, pluginName, "hooks", "hooks.json"))
+	if err := json.Unmarshal(pluginHooks, &plugin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, pluginDirName, pluginName, ".mcp.json")); err == nil {
+		t.Fatal("-no-mcp still wrote the MCP server")
+	}
+	// One leftoff handler per event: exec form on Windows, shell form elsewhere.
 	ours := 0
-	for _, g := range got["hooks"].(map[string]any)["Stop"].([]any) {
+	for _, g := range plugin["hooks"].(map[string]any)["Stop"].([]any) {
 		for _, h := range g.(map[string]any)["hooks"].([]any) {
 			hm := h.(map[string]any)
 			if isOurHandler(hm, hookMarker) {
@@ -65,7 +85,7 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 		t.Fatalf("our Stop hook appears %d times", ours)
 	}
 	if !claudecode.Connected(path) {
-		t.Fatal("Connected doesn't see the exec-form hooks")
+		t.Fatal("Connected doesn't see the plugin")
 	}
 	for _, keep := range []string{"notify-send done", "guard.sh"} {
 		if !strings.Contains(string(data), keep) {
@@ -77,15 +97,61 @@ func TestConnectKeepsOtherSettingsAndIsRepeatable(t *testing.T) {
 		t.Fatal("no backup written")
 	}
 
-	if err := disconnectCommand(t.TempDir(), []string{"claude-code", "-settings", path}); err != nil {
+	if err := disconnectCommand(dataDir, []string{"claude-code", "-settings", path}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(path)
-	if claudecode.Connected(path) || strings.Contains(string(data), hookMarker) {
-		t.Fatalf("our hooks still present after disconnect: %s", data)
+	if claudecode.Connected(path) || strings.Contains(string(data), hookMarker) || strings.Contains(string(data), pluginID) || strings.Contains(string(data), pluginDirName) {
+		t.Fatalf("leftoff still present after disconnect: %s", data)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, pluginDirName)); err != nil {
+		t.Fatal("disconnecting another settings file removed the shared plugin folder")
 	}
 	if !strings.Contains(string(data), "notify-send done") || !strings.Contains(string(data), "guard.sh") || !strings.Contains(string(data), `"model": "opus"`) {
 		t.Fatalf("disconnect removed the user's settings: %s", data)
+	}
+}
+
+// A plugin the user turned off in Claude Code stays off when leftoff is
+// connected again (an update runs connect too).
+func TestConnectLeavesPluginTurnedOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"enabledPlugins": {"`+pluginID+`": false}}`), 0o600)
+	if err := connectCommand(t.TempDir(), true, []string{"claude-code", "-settings", path, "-no-mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if claudecode.Connected(path) {
+		data, _ := os.ReadFile(path)
+		t.Fatalf("connect turned the plugin back on: %s", data)
+	}
+	if !claudecode.HasPlugin(path) {
+		t.Fatal("a plugin turned off is still there to remove")
+	}
+}
+
+// Claude Code keeps a copy per plugin version: what the plugin runs must
+// change the version, or Claude Code keeps running the old copy.
+func TestPluginVersionFollowsWhatItRuns(t *testing.T) {
+	dir := t.TempDir()
+	read := func() string {
+		var m struct{ Version string }
+		data, _ := os.ReadFile(filepath.Join(dir, pluginDirName, pluginName, ".claude-plugin", "plugin.json"))
+		json.Unmarshal(data, &m)
+		return m.Version
+	}
+	if _, err := writePlugin(dir, "/opt/leftoff", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	first := read()
+	writePlugin(dir, "/opt/leftoff", nil, true)
+	if read() != first || !strings.HasPrefix(first, version+"+") {
+		t.Fatalf("same plugin, version %q then %q", first, read())
+	}
+	writePlugin(dir, "/opt/leftoff", nil, false)
+	noMCP := read()
+	writePlugin(dir, "/usr/local/bin/leftoff", nil, true)
+	if noMCP == first || read() == first || read() == noMCP {
+		t.Fatalf("versions did not follow the content: %q %q %q", first, noMCP, read())
 	}
 }
 
@@ -130,7 +196,7 @@ func TestConnectKeepsSymlinkedSettings(t *testing.T) {
 		t.Fatal("settings symlink was replaced by a plain file")
 	}
 	if !claudecode.Connected(target) {
-		t.Fatal("hooks not written to the symlink target")
+		t.Fatal("plugin not written to the symlink target")
 	}
 }
 

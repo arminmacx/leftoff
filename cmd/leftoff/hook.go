@@ -98,6 +98,12 @@ func runHook(dir string, args []string) error {
 		ctx, cancel := context.WithTimeout(ctx, ResumeWait)
 		defer cancel()
 		card, err := client.New(addr, ResumeWait).Resume(ctx, events[0].Project, ad.ID(), call.ResumeExclude)
+		if err != nil && !helper.Listening(addr) {
+			// The helper quit (idle) just as this session started: once more.
+			if err = helper.Ensure(ctx, dir, addr, ResumeWait); err == nil {
+				card, err = client.New(addr, ResumeWait).Resume(ctx, events[0].Project, ad.ID(), call.ResumeExclude)
+			}
+		}
 		if err != nil {
 			return err
 		}

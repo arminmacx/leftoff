@@ -1,6 +1,9 @@
 package settings
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestRoundTripAndIgnore(t *testing.T) {
 	d := t.TempDir()
@@ -31,5 +34,13 @@ func TestRoundTripAndIgnore(t *testing.T) {
 	s, _ = Load(d)
 	if !s.IsIgnored("/home/u/secret/api") || !s.IsIgnored("/home/u/./secret") || s.IsIgnored("/home/u/secretive") {
 		t.Errorf("normalization: %+v", s.Ignored)
+	}
+}
+
+func TestHelperIdle(t *testing.T) {
+	for minutes, want := range map[int]time.Duration{0: DefaultHelperIdle, 5: 5 * time.Minute, -1: 0} {
+		if got := (Settings{HelperIdleMinutes: minutes}).HelperIdle(); got != want {
+			t.Errorf("%d minutes: %v, want %v", minutes, got, want)
+		}
 	}
 }

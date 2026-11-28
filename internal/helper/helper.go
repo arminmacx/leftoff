@@ -17,6 +17,10 @@ import (
 const (
 	DialTimeout = 100 * time.Millisecond // a local helper answers far faster
 	PollEvery   = 50 * time.Millisecond
+	// StartAgainEvery: while Ensure waits and nothing listens, it starts
+	// the helper again this often. A helper started while the previous one
+	// was still shutting down may have given up on the data folder.
+	StartAgainEvery = time.Second
 )
 
 // EnvAddr overrides the helper address.
@@ -45,7 +49,8 @@ func Listening(addr string) bool {
 
 // Start launches "leftoff serve" detached from the caller, logging to
 // <dataDir>/logs/leftoff.log. A second copy exits on its own because the
-// data folder is locked.
+// data folder is locked. It quits after a while without use; the next
+// Ensure starts it again.
 func Start(dataDir, addr string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -56,7 +61,7 @@ func Start(dataDir, addr string) error {
 		return err
 	}
 	cmd := exec.Command(exe, "-data-dir", dataDir, "serve", "-addr", addr,
-		"-log-file", filepath.Join(logs, "leftoff.log"), "-quiet-if-running")
+		"-log-file", filepath.Join(logs, "leftoff.log"), "-quiet-if-running", "-exit-when-idle")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	cmd.SysProcAttr = detached()
 	if err := cmd.Start(); err != nil {
@@ -80,9 +85,16 @@ func Ensure(ctx context.Context, dataDir, addr string, wait time.Duration) error
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	c := client.New(addr, wait)
+	started := time.Now()
 	for {
 		if c.Health(ctx) == nil {
 			return nil
+		}
+		if time.Since(started) >= StartAgainEvery && !Listening(addr) {
+			if err := Start(dataDir, addr); err != nil {
+				return err
+			}
+			started = time.Now()
 		}
 		select {
 		case <-ctx.Done():
