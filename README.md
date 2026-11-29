@@ -83,7 +83,7 @@ The dashboard is a web page where you can read and search everything leftoff has
 
 | Your setup | Open this address in your browser |
 |---|---|
-| leftoff on this computer | **http://127.0.0.1:47474** (or type `leftoff ui` in a terminal) |
+| leftoff on this computer | type `leftoff ui` in a terminal, or open **http://127.0.0.1:47474** while leftoff runs |
 | leftoff server | **https://&lt;server address&gt;:47475**, for example `https://192.168.1.20:47475` |
 
 The server's address is printed when you set it up. You can also find it on the server machine: `ipconfig` on Windows, `ip addr` on Linux, or System Settings → Network on macOS. The first time you open a server's page, your browser warns about its certificate, because the server makes its own. That's expected: choose to continue.
@@ -213,13 +213,13 @@ leftoff never sends anything about you or your work to anyone: no tracking, no a
 <details>
 <summary>The AI doesn't seem to know where we left off</summary>
 
-The full note goes to the AI. Your screen shows only a short version: under the leftoff logo when Claude Code starts, and under your first message in Copilot CLI (Copilot shows it only once you've written something). That line also says when something is in the way, for example when the server can't be reached, or that this AI tool has no earlier session in that folder yet. Ask the AI "where did we leave off?" to check. leftoff needs one finished session in that project first. Each AI tool has its own memory: what Copilot saved isn't shown to Claude Code until you turn on sharing for that project in the dashboard. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff serve` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
+The full note goes to the AI. Your screen shows only a short version: under the leftoff logo when Claude Code starts, and under your first message in Copilot CLI (Copilot shows it only once you've written something). That line also says when something is in the way, for example when the server can't be reached, or that this AI tool has no earlier session in that folder yet. Ask the AI "where did we leave off?" to check. leftoff needs one finished session in that project first. Each AI tool has its own memory: what Copilot saved isn't shown to Claude Code until you turn on sharing for that project in the dashboard. Open the project in the dashboard: **What the next session is told** shows what the AI gets. If the dashboard doesn't open, leftoff isn't running: it starts with your next AI session, or run `leftoff ui` to start it now. Problems are written to the `logs` folder inside leftoff's data folder.
 </details>
 
 <details>
 <summary>I can't open the dashboard</summary>
 
-On this computer the address is http://127.0.0.1:47474, and it only works on the computer itself. For a server, use `https://` (not `http://`), the server's address and port 47475, and continue past the certificate warning. If the page doesn't load at all, check that the server is running and that its firewall allows port 47475.
+On this computer the address is http://127.0.0.1:47474, and it only works on the computer itself. leftoff runs only while you use an AI tool, and stops 30 minutes after the last use, so the address doesn't answer then: `leftoff ui` starts it and opens the dashboard. For a server, use `https://` (not `http://`), the server's address and port 47475, and continue past the certificate warning. If the page doesn't load at all, check that the server is running and that its firewall allows port 47475.
 </details>
 
 <details>
