@@ -49,13 +49,19 @@ func Listening(addr string) bool {
 
 // Start launches "leftoff serve" detached from the caller, logging to
 // <dataDir>/logs/leftoff.log. A second copy exits on its own because the
-// data folder is locked. It quits after a while without use; the next
-// Ensure starts it again.
+// data folder is locked. It keeps running unless the settings give it an
+// idle time; then the next Ensure starts it again.
 func Start(dataDir, addr string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	return StartProgram(exe, dataDir, addr)
+}
+
+// StartProgram is Start with the leftoff program to run (an update starts
+// the new one).
+func StartProgram(exe, dataDir, addr string) error {
 	logs := filepath.Join(dataDir, "logs")
 	if err := os.MkdirAll(logs, 0o700); err != nil {
 		return err

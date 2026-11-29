@@ -11,11 +11,11 @@ import (
 	"github.com/arminmacx/leftoff/internal/settings"
 )
 
-// The background helper quits after settings.DefaultHelperIdle with
-// nothing to do, so it holds no memory while no AI tool is used. The next
-// hook, MCP call or "leftoff ui" starts it again (measured: a session
-// start then takes 0.07 s instead of 0.01 s), so nobody has to restart
-// anything.
+// The background helper starts with the first AI tool use (a hook, an MCP
+// call or "leftoff ui") and keeps running, so the dashboard always answers
+// (owner, 2026-11-29). Only with helper_idle_minutes set does it quit
+// after that long with nothing to do; the next use starts it again
+// (measured: a session start then takes 0.07 s instead of 0.01 s).
 const (
 	idleCheckEvery = time.Minute
 	// lockRetryFor is how long a helper being started waits for the data

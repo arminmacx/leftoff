@@ -83,7 +83,7 @@ The dashboard is a web page where you can read and search everything leftoff has
 
 | Your setup | Open this address in your browser |
 |---|---|
-| leftoff on this computer | type `leftoff ui` in a terminal, or open **http://127.0.0.1:47474** while leftoff runs |
+| leftoff on this computer | **http://127.0.0.1:47474** (or type `leftoff ui` in a terminal) |
 | leftoff server | **https://&lt;server address&gt;:47475**, for example `https://192.168.1.20:47475` |
 
 The server's address is printed when you set it up. You can also find it on the server machine: `ipconfig` on Windows, `ip addr` on Linux, or System Settings → Network on macOS. The first time you open a server's page, your browser warns about its certificate, because the server makes its own. That's expected: choose to continue.
@@ -219,7 +219,7 @@ The full note goes to the AI. Your screen shows only a short version: under the 
 <details>
 <summary>I can't open the dashboard</summary>
 
-On this computer the address is http://127.0.0.1:47474, and it only works on the computer itself. leftoff runs only while you use an AI tool, and stops 30 minutes after the last use, so the address doesn't answer then: `leftoff ui` starts it and opens the dashboard. For a server, use `https://` (not `http://`), the server's address and port 47475, and continue past the certificate warning. If the page doesn't load at all, check that the server is running and that its firewall allows port 47475.
+On this computer the address is http://127.0.0.1:47474, and it only works on the computer itself. leftoff starts with your first AI session after you turn the computer on, and keeps running from then on. Before that first session the address doesn't answer: `leftoff ui` starts leftoff and opens the dashboard. For a server, use `https://` (not `http://`), the server's address and port 47475, and continue past the certificate warning. If the page doesn't load at all, check that the server is running and that its firewall allows port 47475.
 </details>
 
 <details>
@@ -265,7 +265,7 @@ It disconnects your AI tools and removes leftoff. It asks before deleting your m
 <details>
 <summary>How it works under the hood</summary>
 
-Each AI tool calls leftoff through its hooks while you work. The hook writes the event to a file and returns in about 3 ms, so your tool never waits. A small background program reads those events every second and turns them into notes with plain rules: a turn that changed files becomes a change, a test that failed and then passed becomes a bug fix, an answer you gave becomes a decision, a commit becomes a commit note. Everything is stored in SQLite. When a session starts, leftoff builds the short note from the last session and the most useful notes. Search by meaning uses a small built-in model (all-MiniLM-L6-v2, 23 MB) that runs only while it's needed. The background program quits after 30 minutes without use, so it takes no memory while you're away, and starts again the moment your AI tool does something. To change the 30 minutes, put `"helper_idle_minutes": 60` (or `-1` to keep it running) in `settings.json` in leftoff's data folder. Connected tools also get four memory tools they can use on their own: `search`, `get`, `timeline` and `save`.
+Each AI tool calls leftoff through its hooks while you work. The hook writes the event to a file and returns in about 3 ms, so your tool never waits. A small background program reads those events every second and turns them into notes with plain rules: a turn that changed files becomes a change, a test that failed and then passed becomes a bug fix, an answer you gave becomes a decision, a commit becomes a commit note. Everything is stored in SQLite. When a session starts, leftoff builds the short note from the last session and the most useful notes. Search by meaning uses a small built-in model (all-MiniLM-L6-v2, 23 MB) that runs only while it's needed. The background program starts with your first AI session and keeps running, so the dashboard is always there. One copy serves every AI tool you use, also several at the same time. About 40 MB stays in memory while the search model isn't in use. To have it quit when unused instead, put `"helper_idle_minutes": 30` in `settings.json` in leftoff's data folder: it then quits after 30 minutes without use and starts again with your next AI session. Connected tools also get four memory tools they can use on their own: `search`, `get`, `timeline` and `save`.
 </details>
 
 <details>

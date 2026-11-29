@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arminmacx/leftoff/internal/helper"
 	"github.com/arminmacx/leftoff/internal/update"
 )
 
@@ -85,9 +86,7 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 	}
 	fmt.Printf("leftoff %s is installed in %s.\n", latest, home)
 
-	if stopHelper() {
-		fmt.Println("Stopped the running helper; the new version starts with your next AI session.")
-	}
+	restart := stopHelper()
 	newExe := filepath.Join(home, names[0])
 	for _, t := range connectedTools(dir) {
 		cmdArgs := []string{}
@@ -100,6 +99,13 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 			continue
 		}
 		fmt.Printf("Updated leftoff in %s.\n", t.name)
+	}
+	if restart { // it ran (an AI tool started it): the dashboard stays up, now on the new version
+		if err := helper.StartProgram(filepath.Join(home, names[len(names)-1]), dir, helper.Addr()); err != nil {
+			fmt.Printf("Couldn't start the new version (%v); it starts with your next AI session.\n", err)
+		} else {
+			fmt.Println("leftoff runs again, on the new version.")
+		}
 	}
 	fmt.Println("Done. AI sessions that are already open keep the old memory tools until you start a new one.")
 	return nil

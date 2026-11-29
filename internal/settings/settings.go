@@ -29,25 +29,20 @@ type Settings struct {
 	// MeaningSearchOff turns off search by meaning: no notes are indexed
 	// and searches use keywords only. On by default.
 	MeaningSearchOff bool `json:"meaning_search_off"`
-	// HelperIdleMinutes is how long the background helper waits, unused,
-	// before it quits (the next AI tool use starts it again). 0 means
-	// DefaultHelperIdle; below 0 it never quits.
+	// HelperIdleMinutes, when above 0, is how long the background helper
+	// waits, unused, before it quits (the next AI tool use starts it
+	// again). 0, the default, or below: it keeps running, so the dashboard
+	// always answers (owner, 2026-11-29).
 	HelperIdleMinutes int `json:"helper_idle_minutes,omitempty"`
 	// UpdateCheckOff stops the once-a-day look at GitHub for a newer
 	// leftoff. On by default.
 	UpdateCheckOff bool `json:"update_check_off,omitempty"`
 }
 
-// DefaultHelperIdle is how long the background helper stays without use.
-const DefaultHelperIdle = 30 * time.Minute
-
 // HelperIdle is how long the helper stays without use; 0 means it never quits.
 func (s Settings) HelperIdle() time.Duration {
-	switch {
-	case s.HelperIdleMinutes < 0:
+	if s.HelperIdleMinutes <= 0 {
 		return 0
-	case s.HelperIdleMinutes == 0:
-		return DefaultHelperIdle
 	}
 	return time.Duration(s.HelperIdleMinutes) * time.Minute
 }
