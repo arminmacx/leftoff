@@ -253,6 +253,30 @@ UPDATE events SET path = replace(path, '\', '/') WHERE path GLOB '[A-Za-z]:\*';
 UPDATE events SET kind = 'turn_start', text = ''
 WHERE kind = 'user_prompt' AND ltrim(text, ' ' || char(9, 10, 13)) LIKE '<task-notification>%';
 `,
+	// 10: search at 100k notes (SPEC.md §14; measured 4.4 s, 2026-11-29).
+	// notes_filter holds what searches filter on, so they don't read each
+	// matching note's text. Vectors become one byte per value (vectors.go),
+	// a quarter of the reading; they are derived data, so the old ones go
+	// and the indexer makes them again. The counters tell the vectors kept
+	// in memory what changed since they were read. Safe to run twice.
+	`
+CREATE INDEX IF NOT EXISTS notes_filter ON notes (id, user_id, project_id, tool, type, created_at);
+DELETE FROM note_vectors;
+INSERT OR IGNORE INTO meta (key, value) VALUES ('vector_adds', 0), ('vector_changes', 0);
+CREATE TRIGGER IF NOT EXISTS note_vectors_added AFTER INSERT ON note_vectors BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'vector_adds';
+END;
+CREATE TRIGGER IF NOT EXISTS note_vectors_removed AFTER DELETE ON note_vectors BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'vector_changes';
+END;
+CREATE TRIGGER IF NOT EXISTS note_vectors_updated AFTER UPDATE ON note_vectors BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'vector_changes';
+END;
+CREATE TRIGGER IF NOT EXISTS notes_filter_changed AFTER UPDATE OF user_id, project_id, tool, type ON notes
+WHEN old.user_id IS NOT new.user_id OR old.project_id IS NOT new.project_id OR old.tool IS NOT new.tool OR old.type IS NOT new.type BEGIN
+	UPDATE meta SET value = value + 1 WHERE key = 'vector_changes';
+END;
+`,
 }
 
 // SchemaVersion is the version this build writes.

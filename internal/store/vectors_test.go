@@ -2,7 +2,11 @@ package store
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
+	"math/rand"
 	"testing"
+	"time"
 )
 
 const testModel = "test-model"
@@ -177,5 +181,161 @@ func TestFusedSearchReviewCases(t *testing.T) {
 	}
 	if after, _, _ := s.VectorProgress(ctx, testModel); after != before {
 		t.Fatalf("an unchanged rewrite dropped the vector: %d -> %d", before, after)
+	}
+}
+
+// The vectors kept in memory follow every change: a new note, a vector for
+// an older note, a changed type, an edited and a deleted note.
+func TestMeaningVectorsStayCurrent(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	add := func(title string) int64 {
+		n, err := s.CreateNote(ctx, LocalUserID, NewNote{Project: "/p", Tool: "codex", Type: "change", Title: title, Source: SourceExplicit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n.ID
+	}
+	embedAll := func() {
+		for {
+			todo, _ := s.NotesToEmbed(ctx, testModel, 1) // newest first, as the indexer does
+			if len(todo) == 0 {
+				return
+			}
+			s.SaveVector(ctx, todo[0], testModel, unit(1, 0, 0))
+		}
+	}
+	found := func(q SearchQuery) map[int64]bool {
+		t.Helper()
+		q.Vector, q.Model, q.MinScore = unit(1, 0, 0), testModel, 0.5
+		ids, err := s.meaningHits(ctx, LocalUserID, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int64]bool{}
+		for _, id := range ids {
+			out[id] = true
+		}
+		return out
+	}
+	a := add("first")
+	embedAll()
+	if got := found(SearchQuery{}); !got[a] || len(got) != 1 {
+		t.Fatalf("first search: %v", got)
+	}
+	// A new note's vector is added to what was read.
+	b := add("second")
+	embedAll()
+	if got := found(SearchQuery{}); !got[a] || !got[b] {
+		t.Fatalf("new note: %v", got)
+	}
+	// Vectors for older notes come after newer ones (the indexer goes
+	// newest first): read again.
+	c, d := add("third"), add("fourth")
+	todo, _ := s.NotesToEmbed(ctx, testModel, 1)
+	s.SaveVector(ctx, todo[0], testModel, unit(1, 0, 0)) // d
+	if got := found(SearchQuery{}); !got[d] || got[c] {
+		t.Fatalf("before the older one: %v", got)
+	}
+	embedAll() // c, older than d
+	if got := found(SearchQuery{}); !got[c] {
+		t.Fatalf("older note's vector missed: %v", got)
+	}
+	// A changed type moves the note between filters.
+	bug := "bugfix"
+	if _, err := s.UpdateNote(ctx, LocalUserID, a, NoteUpdate{Type: &bug}); err != nil {
+		t.Fatal(err)
+	}
+	if got := found(SearchQuery{Type: "bugfix"}); !got[a] || len(got) != 1 {
+		t.Fatalf("type filter after the change: %v", got)
+	}
+	// An edited note has no vector until it is embedded again; a deleted one is gone.
+	title := "second, edited"
+	s.UpdateNote(ctx, LocalUserID, b, NoteUpdate{Title: &title})
+	s.DeleteNote(ctx, LocalUserID, c)
+	if got := found(SearchQuery{}); got[b] || got[c] || !got[a] || !got[d] {
+		t.Fatalf("after edit and delete: %v", got)
+	}
+	// Released when unused: the next search reads them again.
+	s.meaning.mu.Lock()
+	s.meaning.lastUse = time.Now().Add(-MeaningVectorsIdle)
+	s.meaning.mu.Unlock()
+	s.releaseMeaningVectorsIfIdle()
+	if s.meaning.d.ids != nil {
+		t.Fatal("not released")
+	}
+	if got := found(SearchQuery{}); !got[a] || !got[d] {
+		t.Fatalf("after release: %v", got)
+	}
+}
+
+// One byte per value moves a score by far less than the gaps the search's
+// limits were set by (MinMeaningScore was calibrated to two decimals).
+func TestVectorEncodingKeepsScores(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	const dim = 384
+	unitVec := func() []float32 {
+		v := make([]float32, dim)
+		var norm float64
+		for i := range v {
+			v[i] = float32(r.NormFloat64())
+			norm += float64(v[i] * v[i])
+		}
+		for i := range v {
+			v[i] /= float32(math.Sqrt(norm))
+		}
+		return v
+	}
+	worst := 0.0
+	for k := 0; k < 500; k++ {
+		q, n := unitVec(), unitVec()
+		// Make n related to q, as real matches are.
+		for i := range n {
+			n[i] = 0.6*q[i] + 0.8*n[i]
+		}
+		b := encodeVector(n)
+		scale := math.Float32frombits(binary.LittleEndian.Uint32(b))
+		var exact, stored float64
+		for i := range q {
+			exact += float64(q[i] * n[i])
+			stored += float64(q[i]) * float64(int8(b[4+i])) * float64(scale)
+		}
+		worst = math.Max(worst, math.Abs(exact-stored))
+	}
+	if worst > 0.005 {
+		t.Fatalf("a score moved by %.4f", worst)
+	}
+	if b := encodeVector(make([]float32, 4)); len(b) != 8 {
+		t.Fatal("zero vector")
+	}
+}
+
+// While the indexer fills in older notes (newest first, as after an
+// upgrade), their vectors are added to those in memory, not all read again.
+func TestMeaningVectorsBackfill(t *testing.T) {
+	s := openTest(t, testDir(t))
+	defer s.Close()
+	ctx := context.Background()
+	var ids []int64
+	for _, title := range []string{"one", "two", "three"} {
+		n, err := s.CreateNote(ctx, LocalUserID, NewNote{Project: "/p", Tool: "codex", Type: "change", Title: title, Source: SourceExplicit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, n.ID)
+	}
+	q := SearchQuery{Vector: unit(1, 0, 0), Model: testModel, MinScore: 0.5}
+	for want := 1; want <= 3; want++ {
+		todo, _ := s.NotesToEmbed(ctx, testModel, 1)
+		s.SaveVector(ctx, todo[0], testModel, unit(1, 0, 0))
+		got, err := s.meaningHits(ctx, LocalUserID, q)
+		if err != nil || len(got) != want {
+			t.Fatalf("after %d vectors: %v %v", want, got, err)
+		}
+	}
+	// Read once, then added to: newest first, as the indexer saved them.
+	if d := s.meaning.d.ids; len(d) != 3 || d[0] != ids[2] || d[2] != ids[0] {
+		t.Fatalf("read again instead of added to: %v", d)
 	}
 }

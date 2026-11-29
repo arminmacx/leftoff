@@ -56,6 +56,7 @@ type Store struct {
 	dirty    atomic.Bool // set after every committed write, cleared by a snapshot
 	backupMu sync.Mutex  // one snapshot at a time
 	recovery Recovery
+	meaning  meaningVectors // search by meaning's vectors, while in use
 }
 
 // Recovery describes what Open had to repair, if anything.
@@ -67,11 +68,20 @@ type Recovery struct {
 	RestoredFrom  string    `json:"restored_from,omitempty"` // empty: no usable snapshot, started fresh
 }
 
+// CacheKiB is SQLite's page cache per connection. SQLite's default (2 MB)
+// re-read the search index from disk on every search at 100k notes: a
+// common word took 61 ms, 14 ms with this (SPEC.md §14). It fills only
+// with pages that are read, so it stays below the database's size; at
+// most database/sql's two idle connections keep theirs (16 MB, and only
+// with a database over 8 MB).
+const CacheKiB = 8192
+
 // writeDSN opens the main database with durable settings. A plain path is
 // used (not a file: URI) so folders with spaces work on every OS.
 func writeDSN(path string) string {
 	return path + fmt.Sprintf("?_pragma=busy_timeout(%d)", BusyTimeout.Milliseconds()) +
 		"&_pragma=foreign_keys(1)" +
+		fmt.Sprintf("&_pragma=cache_size(-%d)", CacheKiB) +
 		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(FULL)" +
 		"&_pragma=fullfsync(1)" + // macOS: flush the drive cache too; ignored elsewhere
@@ -173,6 +183,7 @@ func (s *Store) Dir() string { return s.dir }
 // Close snapshots unsaved changes, writes everything from the WAL into the
 // main file, closes the database and releases the folder lock.
 func (s *Store) Close() error {
+	s.dropMeaningVectors()
 	var errs []error
 	if s.db != nil {
 		// Checkpoint before the snapshot: the checkpoint writes to the

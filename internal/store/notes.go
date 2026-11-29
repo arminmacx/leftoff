@@ -499,9 +499,12 @@ func (s *Store) Search(ctx context.Context, userID int64, q SearchQuery) ([]Sear
 	args := []any{}
 	match := ftsQuery(q.Text)
 	if match != "" {
-		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, ` + excerptCol + `, n.created_at
-FROM notes_fts f JOIN notes n ON n.id = f.rowid JOIN projects p ON p.id = n.project_id
-WHERE notes_fts MATCH ? AND n.user_id = ?`)
+		// Ranked and filtered through notes_filter first; only the page's
+		// notes are read (a common word matched 7k of 100k notes, and
+		// reading each took 140 ms; SPEC.md §14).
+		fmt.Fprintf(&sb, `SELECT n.id, bm25(notes_fts, %g, %g, %g) AS rank, n.created_at AS at
+FROM notes_fts f CROSS JOIN notes n INDEXED BY notes_filter ON n.id = f.rowid CROSS JOIN projects p ON p.id = n.project_id
+WHERE notes_fts MATCH ? AND n.user_id = ?`, weightTitle, weightBody, weightFiles)
 		args = append(args, match, userID)
 	} else {
 		sb.WriteString(`SELECT n.id, p.key, n.tool, n.type, n.title, ` + excerptCol + `, n.created_at
@@ -522,14 +525,20 @@ WHERE n.user_id = ?`)
 		args = append(args, q.Tool)
 	}
 	if match != "" {
-		fmt.Fprintf(&sb, ` ORDER BY bm25(notes_fts, %g, %g, %g), n.created_at DESC`, weightTitle, weightBody, weightFiles)
+		sb.WriteString(` ORDER BY rank, at DESC, n.id DESC`) // the id: pages never share a note
 	} else {
 		sb.WriteString(` ORDER BY n.created_at DESC, n.id DESC`)
 	}
 	sb.WriteString(` LIMIT ? OFFSET ?`)
 	args = append(args, limit, q.Offset)
+	query := sb.String()
+	if match != "" {
+		query = `SELECT n.id, p.key, n.tool, n.type, n.title, ` + excerptCol + `, n.created_at
+FROM (` + query + `) r CROSS JOIN notes n ON n.id = r.id CROSS JOIN projects p ON p.id = n.project_id
+ORDER BY r.rank, r.at DESC, r.id DESC`
+	}
 
-	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

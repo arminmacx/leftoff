@@ -119,8 +119,13 @@ func modelFiles(dir string, forceRepair bool) (model []byte, vocab string, fc Fi
 }
 
 // spareOK reports whether the spare copy inside the program is intact. It
-// can't change while leftoff runs, so it is hashed only once.
-var spareOK = sync.OnceValue(func() bool { return sumOf(modelFile, vocabFile) == expectedSum() })
+// can't change while leftoff runs, so it is hashed only once; reading it
+// brought its pages into memory, which go again (dropPages).
+var spareOK = sync.OnceValue(func() bool {
+	ok := sumOf(modelFile, vocabFile) == expectedSum()
+	dropPages(modelFile)
+	return ok
+})
 
 // writeModelFiles writes the spare copy into dir, each file atomically
 // through its own temporary file, so another leftoff process repairing at

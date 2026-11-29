@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/binary"
+	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -89,65 +91,88 @@ SELECT (SELECT count(*) FROM note_vectors v JOIN notes n ON n.id = v.note_id WHE
 	return done, total, err
 }
 
+// encodeVector stores v in one byte per value (schema 10): a float32
+// scale, then each value as an int8 of value/scale. A quarter of the
+// float32 size, so a search reads a quarter as much; a score moves by
+// about 0.001 (measured on the owner's notes, 2026-11-29: see SPEC.md §8.2).
 func encodeVector(v []float32) []byte {
-	b := make([]byte, 4*len(v))
+	var top float32
+	for _, f := range v {
+		top = max(top, float32(math.Abs(float64(f))))
+	}
+	scale := top / math.MaxInt8
+	b := make([]byte, 4+len(v))
+	binary.LittleEndian.PutUint32(b, math.Float32bits(scale))
+	if scale == 0 {
+		return b
+	}
 	for i, f := range v {
-		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
+		b[4+i] = byte(int8(math.Round(float64(f / scale))))
 	}
 	return b
 }
 
 // meaningHits returns note IDs whose vector from q.Model scores at least
 // q.MinScore against q.Vector, best first, with the same filters as the
-// keyword search.
+// keyword search. The vectors are scored in memory (meaningVectors).
 func (s *Store) meaningHits(ctx context.Context, userID int64, q SearchQuery) ([]int64, error) {
-	var sb strings.Builder
-	sb.WriteString(`SELECT n.id, v.vec FROM note_vectors v JOIN notes n ON n.id = v.note_id JOIN projects p ON p.id = n.project_id
-WHERE v.model = ? AND n.user_id = ?`)
-	args := []any{q.Model, userID}
+	project := int64(-1) // any
 	if q.Project != "" {
-		sb.WriteString(` AND p.key = ?`)
-		args = append(args, NormalizeProject(q.Project))
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM projects WHERE user_id = ? AND key = ?`, userID, NormalizeProject(q.Project)).Scan(&project)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	if q.Type != "" {
-		sb.WriteString(` AND n.type = ?`)
-		args = append(args, q.Type)
-	}
+	shared := map[int64]bool{}
 	if q.Tool != "" {
-		sb.WriteString(` AND (n.tool = ? OR p.shared = 1)`)
-		args = append(args, q.Tool)
+		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects WHERE user_id = ? AND shared = 1`, userID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			shared[id] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
-	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	type scored struct {
 		id    int64
 		score float32
 	}
 	var found []scored
-	for rows.Next() {
-		var id int64
-		var blob []byte
-		if err := rows.Scan(&id, &blob); err != nil {
-			return nil, err
+	mv := &s.meaning
+	mv.mu.Lock()
+	err := s.loadMeaningVectors(ctx, q.Model, len(q.Vector))
+	if err != nil {
+		mv.mu.Unlock()
+		return nil, err
+	}
+	d, dim := &mv.d, len(q.Vector)
+	for i, id := range d.ids {
+		if d.users[i] != userID || project >= 0 && d.projects[i] != project ||
+			q.Type != "" && d.types[i] != q.Type || q.Tool != "" && d.tools[i] != q.Tool && !shared[d.projects[i]] {
+			continue
 		}
-		if len(blob) != 4*len(q.Vector) {
-			continue // another model's size, or a note without words
-		}
-		// Straight from the stored bytes: no copy per note.
+		vec := d.vecs[i*dim : (i+1)*dim]
 		var dot float32
-		for i, x := range q.Vector {
-			dot += x * math.Float32frombits(binary.LittleEndian.Uint32(blob[4*i:]))
+		for j, x := range q.Vector {
+			dot += x * float32(int8(vec[j]))
 		}
-		if dot >= q.MinScore {
+		if dot *= d.scales[i]; dot >= q.MinScore {
 			found = append(found, scored{id, dot})
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	mv.mu.Unlock()
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].score != found[j].score {
 			return found[i].score > found[j].score
