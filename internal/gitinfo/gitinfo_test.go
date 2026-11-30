@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,3 +140,105 @@ var oddName, spacedName = func() (string, string) {
 	}
 	return "résumé \"x\".txt", " spaced name "
 }()
+
+// A repository's settings and hooks can name programs git runs while
+// reading it (core.fsmonitor, the post-index-change hook); leftoff's calls
+// must start none of them. (Content filters still run: SPEC.md §5.5.)
+func TestRunsNoRepositoryPrograms(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the planted program is a sh command")
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.email", "t@t")
+	git("config", "user.name", "t")
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o600)
+	git("add", ".")
+	git("commit", "-qm", "init")
+	os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\n"), 0o600)
+	git("add", ".")
+	git("commit", "-qm", "filtered")
+	touch := "touch '" + marker + "'"
+	git("config", "core.fsmonitor", touch+"; false")
+	hook := filepath.Join(dir, ".git", "hooks", "post-index-change")
+	os.WriteFile(hook, []byte("#!/bin/sh\n"+touch+"\n"), 0o700)
+	old := time.Now().Add(-time.Hour) // times that differ from the index: git refreshes it
+	os.Chtimes(filepath.Join(dir, "b.go"), old, old)
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a // changed\n"), 0o600)
+
+	changed, commits := Changed(dir), Commits(dir, time.Time{}, 5)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a program named in the repository's settings or hooks ran")
+	}
+	if len(changed) != 1 || len(commits) != 2 {
+		t.Fatalf("changed %+v, commits %+v", changed, commits)
+	}
+}
+
+// In a partial clone, git log would fetch the trees it lacks, running the
+// repository's fetch command (and reaching the network); leftoff's calls
+// must not. GIT_NO_LAZY_FETCH needs git 2.45; the Linux runners have it.
+func TestPartialCloneFetchesNothing(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("needs a sh fetch command")
+	}
+	out, _ := exec.Command("git", "version").Output()
+	var major, minor int
+	if _, err := fmt.Sscanf(string(out), "git version %d.%d", &major, &minor); err != nil || major < 2 || major == 2 && minor < 45 {
+		t.Skipf("GIT_NO_LAZY_FETCH needs git 2.45 or later (%s)", strings.TrimSpace(string(out)))
+	}
+	src, clone := t.TempDir(), filepath.Join(t.TempDir(), "clone")
+	marker := filepath.Join(t.TempDir(), "ran")
+	git := func(dir string, args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git(src, "init", "-q")
+	git(src, "config", "uploadpack.allowFilter", "true")
+	os.WriteFile(filepath.Join(src, "a.go"), []byte("package a\n"), 0o600)
+	git(src, "add", ".")
+	git(src, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init")
+	git(src, "clone", "-q", "--no-checkout", "--filter=tree:0", "file://"+src, clone)
+	git(clone, "config", "remote.origin.uploadpack", "sh -c 'touch \""+marker+"\"; exec git-upload-pack \"$@\"' -")
+
+	got := Commits(clone, time.Time{}, 5)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("git fetched from the remote, running the repository's fetch command")
+	}
+	if len(got) != 1 { // still recorded, without its files
+		t.Fatalf("commits: %+v", got)
+	}
+}
+
+// GIT_DIR from the program that started leftoff must not make it read
+// another repository than the one asked about.
+func TestIgnoresGitDirFromEnvironment(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir, other := t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, other} {
+		if out, err := exec.Command("git", "-C", d, "init", "-q").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "mine.go"), []byte("package a\n"), 0o600)
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	if got := Uncommitted(dir); len(got) != 1 || got[0] != "mine.go" {
+		t.Fatalf("got %q", got)
+	}
+}

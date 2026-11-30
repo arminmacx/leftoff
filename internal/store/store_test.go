@@ -409,3 +409,49 @@ func TestPartialPolicyGetsDefaults(t *testing.T) {
 		t.Fatalf("policy would keep no snapshots: %+v", p)
 	}
 }
+
+// The memory files are the owner's alone, also when the database was made
+// by an older leftoff with the usual 0644.
+func TestFilesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps files private with the user folder's access list")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(ctx, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	db := filepath.Join(dir, DBFileName)
+	os.Chmod(db, 0o644)
+	os.Chmod(snap.Path, 0o644)
+	quarantined := filepath.Join(dir, QuarantineDir, "20260101-000000", DBFileName)
+	os.MkdirAll(filepath.Dir(quarantined), 0o700)
+	os.WriteFile(quarantined, []byte("old"), 0o644)
+	s, err = Open(ctx, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	snap2, err := s.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Dir(quarantined)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("quarantine folder: %v %v", info, err) // folders keep their mode
+	}
+	for _, p := range []string{db, db + "-wal", db + "-shm", snap.Path, snap2.Path, quarantined} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != PrivateFileMode {
+			t.Errorf("%s: mode %v", filepath.Base(p), info.Mode().Perm())
+		}
+	}
+}

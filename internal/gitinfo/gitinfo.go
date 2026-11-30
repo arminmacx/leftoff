@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,41 @@ const Timeout = time.Second
 // MaxChanged caps how many changed files are reported at the end of a turn.
 const MaxChanged = 100
 
+// Git runs git in dir with the given arguments. A repository's own
+// settings and hooks can name programs that git then starts; leftoff reads
+// repositories it didn't make, so it keeps git from starting them:
+// GIT_OPTIONAL_LOCKS=0 (git's --no-optional-locks, as a variable older
+// gits ignore) keeps git from rewriting the index, which runs the
+// post-index-change hook, and from holding its lock; an empty core.fsmonitor switches the file
+// monitor off (an empty value also means off to gits older than 2.36,
+// which would run a program named "false"); GIT_NO_LAZY_FETCH stops a
+// partial clone from fetching what's missing, which would run the
+// repository's fetch command and reach the network (git 2.45 and later;
+// older gits ignore it). Variables that point git at another repository
+// (GIT_DIR and the like, set when leftoff was started from git) are
+// dropped, so dir is the repository read. One kind is left:
+// git status runs the content filters a repository names (clean command)
+// on files whose times changed, as every git client does there, including
+// the AI tool's own; switching them off would show unchanged files as
+// edited (SPEC.md §5.5).
+func Git(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=", "-C", dir}, args...)...)
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); !repoLocators[strings.ToUpper(name)] {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
+	return proc.Hide(cmd)
+}
+
+// repoLocators are the variables that make git read another repository,
+// index or object store than the one in dir.
+var repoLocators = map[string]bool{
+	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true, "GIT_COMMON_DIR": true,
+	"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true, "GIT_NAMESPACE": true,
+}
+
 // Uncommitted lists changed and untracked files in dir (paths relative to
 // the repository root), or nil if dir is not a git work tree, git is
 // missing, or it takes too long.
@@ -31,7 +67,12 @@ func Uncommitted(dir string) []string {
 	defer cancel()
 	// -z: NUL-separated and never quoted, so any file name works.
 	// --untracked-files=all: files inside new folders are listed one by one.
-	out, err := proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all")).Output()
+	// --ignore-submodules=dirty: a submodule is a repository of its own,
+	// with its own settings; git still sees it moved to another commit (by
+	// reading its refs) but doesn't look inside its files, so work not yet
+	// committed inside a submodule isn't listed.
+	cmd := Git(ctx, dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
@@ -51,7 +92,7 @@ func Changed(dir string) []event.ChangedFile {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	out, err := proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")).Output()
+	out, err := Git(ctx, dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return nil
 	}
@@ -101,7 +142,7 @@ func Commits(dir string, since time.Time, max int) []event.Commit {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	root, err := proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")).Output()
+	root, err := Git(ctx, dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return nil
 	}
@@ -111,12 +152,23 @@ func Commits(dir string, since time.Time, max int) []event.Commit {
 	// From the repository root, with settings that would change the output
 	// turned off: diff.relative would print paths relative to dir and drop
 	// the rest; log.showSignature would mix gpg lines into the file lists.
-	args := []string{"-c", "diff.relative=false", "-c", "log.showSignature=false", "-C", top, "log",
+	args := []string{"-c", "diff.relative=false", "-c", "log.showSignature=false", "log",
 		"--max-count=" + strconv.Itoa(max), "--format=%x1e%H%x1f%ct%x1f%B%x1f", "--name-only", "-z", "--no-renames"}
 	if !since.IsZero() {
 		args = append(args, "--since=@"+strconv.FormatInt(since.Unix(), 10))
 	}
-	out, err := proc.Hide(exec.CommandContext(ctx, "git", args...)).Output()
+	out, err := Git(ctx, top, args...).Output()
+	if err != nil && ctx.Err() == nil {
+		// A partial clone may lack the trees the file lists need (and
+		// leftoff doesn't fetch them): the commits still count, without
+		// files. Its own time limit: the first try used some of this one.
+		ctx2, cancel2 := context.WithTimeout(context.Background(), Timeout)
+		defer cancel2()
+		if Git(ctx2, top, "config", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`).Run() == nil {
+			noFiles := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--name-only" })
+			out, err = Git(ctx2, top, noFiles...).Output()
+		}
+	}
 	if err != nil {
 		return nil
 	}

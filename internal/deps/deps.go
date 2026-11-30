@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -14,7 +13,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff/internal/event"
-	"github.com/arminmacx/leftoff/internal/proc"
+	"github.com/arminmacx/leftoff/internal/gitinfo"
 )
 
 // Limits.
@@ -80,12 +79,14 @@ func diffLines(path string) (added, removed []string, tracked bool) {
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	if proc.Hide(exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--error-unmatch", "--", base)).Run() != nil {
+	if gitinfo.Git(ctx, dir, "ls-files", "--error-unmatch", "--", base).Run() != nil {
 		return nil, nil, false
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), Timeout)
 	defer cancel2()
-	out, err := proc.Hide(exec.CommandContext(ctx2, "git", "-C", dir, "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", base)).Output()
+	// --no-ext-diff, --no-textconv: no diff program the repository names.
+	// (A clean filter still runs, as in git status: SPEC.md §5.5.)
+	out, err := gitinfo.Git(ctx2, dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "HEAD", "--", base).Output()
 	if err != nil {
 		return nil, nil, true
 	}

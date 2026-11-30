@@ -74,12 +74,16 @@ func (s *Store) Backup(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("store: snapshot: %w", err)
 	}
 
+	if f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, PrivateFileMode); err == nil {
+		f.Close() // VACUUM INTO fills an empty file and keeps its mode: private from the start
+	}
 	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
 		return fail(err)
 	}
 	if err := sealSnapshot(ctx, tmp); err != nil {
 		return fail(err)
 	}
+	makePrivate(s.log, tmp) // also when the empty file couldn't be made first
 	if err := os.Rename(tmp, final); err != nil {
 		return fail(err)
 	}

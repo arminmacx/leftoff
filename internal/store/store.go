@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +27,33 @@ const (
 	BackupDirName = "backups"
 	QuarantineDir = "quarantine"
 )
+
+// PrivateFileMode: the database, the files SQLite keeps beside it (which
+// take their mode from it) and snapshots are readable by their owner only,
+// whatever the data folder's own mode.
+const PrivateFileMode = 0o600
+
+// chmodWarned: a refused mode change is logged once per run (a network
+// share refuses every one); leftoff keeps trying on each file.
+var chmodWarned atomic.Bool
+
+// makePrivate sets PrivateFileMode on the files that exist.
+func makePrivate(log *slog.Logger, paths ...string) {
+	if runtime.GOOS == "windows" {
+		return // the user folder's access list keeps them private; modes there are only read-only or not
+	}
+	for _, p := range paths {
+		// Only when needed: a change of mode, even to the same one, marks
+		// the file changed for backup tools that look at ctime.
+		info, err := os.Stat(p)
+		if err != nil || info.Mode().Perm()&^PrivateFileMode == 0 {
+			continue // already private (a stricter mode the user chose stays)
+		}
+		if err := os.Chmod(p, info.Mode().Perm()&PrivateFileMode); err != nil && !errors.Is(err, os.ErrNotExist) && !chmodWarned.Swap(true) {
+			log.Warn("a memory file couldn't be made private (logged once)", "file", p, "err", err)
+		}
+	}
+}
 
 // BusyTimeout is how long a connection waits for a lock held by another
 // connection before giving up.
@@ -152,6 +181,18 @@ func (s *Store) open(ctx context.Context) error {
 		return fmt.Errorf("store: stat database: %w", err)
 	}
 
+	if f, err := os.OpenFile(s.path, os.O_CREATE|os.O_RDONLY, PrivateFileMode); err == nil {
+		f.Close() // a new database starts private
+	}
+	makePrivate(s.log, s.path, s.path+"-wal", s.path+"-shm")
+	for _, d := range []string{BackupDirName, QuarantineDir} { // copies older versions left at 0644
+		_ = filepath.WalkDir(filepath.Join(s.dir, d), func(p string, e fs.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				makePrivate(s.log, p)
+			}
+			return nil
+		})
+	}
 	db, err := sql.Open("sqlite", writeDSN(s.path))
 	if err != nil {
 		return fmt.Errorf("store: open database: %w", err)

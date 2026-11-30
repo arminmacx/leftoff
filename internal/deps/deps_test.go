@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -100,5 +101,44 @@ func TestAddedWithGit(t *testing.T) {
 	got := Added([]event.ChangedFile{{Path: filepath.ToSlash(req)}, {Path: filepath.ToSlash(filepath.Join(dir, "main.py"))}})
 	if len(got) != 1 || got[0].Name != "requests" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// A repository's own settings can name programs git runs while reading it
+// (core.fsmonitor, a diff textconv); reading a manifest must start none of
+// them and still see the new line.
+func TestAddedRunsNoRepositoryPrograms(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the planted programs are sh commands")
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	run := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.email", "t@t")
+	run("config", "user.name", "t")
+	req := filepath.Join(dir, "requirements.txt")
+	os.WriteFile(req, []byte("flask==3.0\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.txt diff=evil\n"), 0o600)
+	run("add", ".")
+	run("commit", "-qm", "init")
+	touch := "touch '" + marker + "'"
+	run("config", "core.fsmonitor", touch+"; false")
+	run("config", "diff.evil.textconv", "sh -c '"+strings.ReplaceAll(touch, "'", "")+"; cat \"$1\"' -")
+	os.WriteFile(req, []byte("flask==3.0\nrequests==2.32\n"), 0o600)
+
+	got := Added([]event.ChangedFile{{Path: filepath.ToSlash(req)}})
+	if len(got) != 1 || got[0].Name != "requests" {
+		t.Fatalf("got %+v", got)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a program named in the repository's settings ran")
 	}
 }
