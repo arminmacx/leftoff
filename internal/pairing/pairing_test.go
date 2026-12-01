@@ -6,7 +6,7 @@ import (
 )
 
 func TestRoundTrip(t *testing.T) {
-	c := Code{URL: "https://192.168.0.111:47474", Fingerprint: strings.Repeat("ab", 32), Token: "tok"}
+	c := Code{URL: "https://192.0.2.10:47474", Fingerprint: strings.Repeat("ab", 32), Token: "tok"}
 	s := c.Encode()
 	// Pasted with a line break in the middle and spaces around.
 	got, err := Decode("  " + s[:20] + "\n" + s[20:] + " ")

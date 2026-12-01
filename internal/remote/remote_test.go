@@ -242,8 +242,8 @@ func TestInterceptedCertificateIsNamed(t *testing.T) {
 	if err == nil || !remote.Intercepted(err) {
 		t.Fatalf("not recognised: %v", err)
 	}
-	msg := remote.Problem(err, "https://192.168.0.111:47475")
-	if !strings.Contains(msg, "another program on this computer") || !strings.Contains(msg, "exception for 192.168.0.111 ") {
+	msg := remote.Problem(err, "https://192.0.2.10:47475")
+	if !strings.Contains(msg, "another program on this computer") || !strings.Contains(msg, "exception for 192.0.2.10 ") {
 		t.Fatalf("message %q", msg)
 	}
 	if got := remote.Problem(&remote.Error{Status: http.StatusUnauthorized}, "https://s:1"); !strings.Contains(got, "no longer accepts") {

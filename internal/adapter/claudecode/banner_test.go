@@ -82,7 +82,7 @@ func TestBannerShowsStatus(t *testing.T) {
 		}
 	}
 	problem := "another program on this computer is opening leftoff's connection to your server, so leftoff refuses it " +
-		"(often antivirus HTTPS scanning, such as Avast's Web Shield): add an exception for 192.168.0.111 there. " +
+		"(often antivirus HTTPS scanning, such as Avast's Web Shield): add an exception for 192.0.2.10 there. " +
 		"If the server was set up again, pair this computer again with `leftoff pair`"
 	b := StartBanner(adapter.WithStatus("", "app", problem), true)
 	lines := strings.Split(b, "\n")
@@ -93,7 +93,7 @@ func TestBannerShowsStatus(t *testing.T) {
 		t.Fatalf("continuation not lined up: %q", lines[len(lines)-1])
 	}
 	plain := strings.Join(strings.Fields(strings.ReplaceAll(b, "\x1b", " ")), " ")
-	for _, w := range []string{"exception", "192.168.0.111", "`leftoff", "pair`"} {
+	for _, w := range []string{"exception", "192.0.2.10", "`leftoff", "pair`"} {
 		if !strings.Contains(plain, w) {
 			t.Fatalf("lost %q: %q", w, b)
 		}
