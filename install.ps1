@@ -7,10 +7,11 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 # $env:LEFTOFF_PLUGIN = '1': run by leftoff's Claude Code plugin when it's
-# installed. Claude Code reads one line of output, the plugin's folder, so
-# everything else goes to stderr.
+# installed. Claude Code reads one line of output, the plugin's folder, and
+# shows anything on stderr as a message to check, so progress is dropped
+# and only problems are written there.
 $plugin = $env:LEFTOFF_PLUGIN -eq '1'
-function Say($text) { if ($plugin) { [Console]::Error.WriteLine($text) } else { Write-Host $text } }
+function Say($text) { if (-not $plugin) { Write-Host $text } }
 
 $repo = 'arminmacx/leftoff'
 if ($env:LEFTOFF_BASE_URL) { $base = $env:LEFTOFF_BASE_URL }
@@ -69,8 +70,8 @@ if ($plugin) {
   # plugin is Claude Code's connection. Windows PowerShell turns a native
   # program's stderr into errors, which 'Stop' would end the script on.
   $ErrorActionPreference = 'Continue'
-  & "$dest\leftoff.exe" install -mode local -tools none -yes 2>&1 | ForEach-Object { [Console]::Error.WriteLine("$_") }
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $out = & "$dest\leftoff.exe" install -mode local -tools none -yes 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine($out); exit $LASTEXITCODE }
   & "$dest\leftoff.exe" claude-plugin -welcome
   exit $LASTEXITCODE
 }

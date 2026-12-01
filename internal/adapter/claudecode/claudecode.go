@@ -378,8 +378,11 @@ const (
 func SavedLine(title string) ([]byte, error) { return NoticeLine("saved: " + title) }
 
 // Welcome is shown once when leftoff's plugin is turned on in a session
-// that is already running: leftoff records from the next session.
-const Welcome = "installed. Your next session starts recording: start a new one, or type /clear."
+// that is already running: leftoff records from the next session. The
+// plugin's install can't ask questions (Claude Code runs it without a
+// terminal), so it keeps the memory on this computer and says how to use
+// a server instead.
+const Welcome = "installed. Your next session starts recording: start a new one, or type /clear. Your memory stays on this computer; to share it with your other computers through a leftoff server, run leftoff install in a terminal."
 
 // NoticeLine is one line shown to the user in the saved line's style.
 func NoticeLine(text string) ([]byte, error) {

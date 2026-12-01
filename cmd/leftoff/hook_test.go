@@ -134,7 +134,7 @@ func TestWelcomeOnceThenRecordFromNextSession(t *testing.T) {
 		t.Fatalf("output on a tool event: %q", out)
 	}
 	out := runHookWith(t, dir, "UserPromptSubmit", `{"session_id":"old","cwd":"/home/u/app","prompt":"first prompt"}`)
-	if !strings.Contains(out, "◆ leftoff · installed. Your next session starts recording") {
+	if !strings.Contains(out, "◆ leftoff · installed. Your next session starts recording") || !strings.Contains(out, "run leftoff install in a terminal") {
 		t.Fatalf("no welcome: %q", out)
 	}
 	if out := runHookWith(t, dir, "UserPromptSubmit", `{"session_id":"old","cwd":"/home/u/app","prompt":"second prompt"}`); out != "" {

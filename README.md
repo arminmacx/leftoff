@@ -75,7 +75,7 @@ Prefer to download it yourself? Every build is on the [releases page](https://gi
 /plugin install leftoff@leftoff
 ```
 
-Claude Code shows you the command the plugin runs and asks you to accept it. That command downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums, and keeps your memory on this computer, with no questions. leftoff then tells you that your next session starts recording. To connect other AI tools later, or to use a leftoff server, run `leftoff install` in a terminal.
+Claude Code shows you the command the plugin runs and asks you to accept it. That command downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums, and keeps your memory on this computer, with no questions. leftoff then tells you that your next session starts recording. The plugin can't ask questions, so your memory stays on this computer. To use a leftoff server instead, or to connect other AI tools, run `leftoff install` in a terminal.
 
 - The desktop app may only say that the command hasn't been reviewed yet. Accept it in `/plugin` in a terminal session, or run `claude plugin install leftoff@leftoff` in a terminal.
 - The desktop app and the terminal share one list of marketplaces, so add leftoff in only one of them. Adding it a second time in a different form (the repo's URL in one, `arminmacx/leftoff` in the other) fails with "its source doesn't match".

@@ -8,10 +8,11 @@
 set -eu
 
 # LEFTOFF_PLUGIN=1: run by leftoff's Claude Code plugin when it's
-# installed. Claude Code reads one line of output, the plugin's folder, so
-# everything else goes to stderr.
+# installed. Claude Code reads one line of output, the plugin's folder, and
+# shows anything on stderr as a message to check, so progress is dropped
+# and only problems are written there.
 plugin="${LEFTOFF_PLUGIN:-}"
-if [ "$plugin" = 1 ]; then exec 3>&1 1>&2; fi
+if [ "$plugin" = 1 ]; then exec 3>&1 1>/dev/null; fi
 repo="arminmacx/leftoff"
 bin_dir="${LEFTOFF_BIN:-$HOME/.local/bin}"
 if [ -n "${LEFTOFF_BASE_URL:-}" ]; then
@@ -83,7 +84,10 @@ if [ "$plugin" = 1 ]; then
   # plugin is Claude Code's connection.
   # 3>&-: the helper it starts must not hold Claude Code's output open,
   # or Claude Code waits for it until the install times out.
-  LEFTOFF_INSTALL_RELAUNCHED=1 "$bin_dir/leftoff" install -mode local -tools none -yes </dev/null 3>&-
+  if ! LEFTOFF_INSTALL_RELAUNCHED=1 "$bin_dir/leftoff" install -mode local -tools none -yes </dev/null >"$tmp/install.log" 2>&1 3>&-; then
+    cat "$tmp/install.log" >&2
+    exit 1
+  fi
   "$bin_dir/leftoff" claude-plugin -welcome >&3
   exit 0
 fi
