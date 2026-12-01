@@ -400,6 +400,22 @@ func (ins *installer) addToPath(dir string) {
 	fmt.Fprintln(ins.out, pathHint(dir)+". Close your terminal app completely (every window, also VS Code) and start it again.")
 }
 
+// removeFromPath takes dir off the user's Path on Windows, where
+// addToPath or the install script put it.
+func (ins *installer) removeFromPath(dir string) {
+	script := fmt.Sprintf(`$d = %s.TrimEnd('\'); $p = [string][Environment]::GetEnvironmentVariable('Path','User'); `+
+		`$k = @($p -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $d }); `+
+		`if ($k.Count -lt @($p -split ';' | Where-Object { $_ }).Count) { [Environment]::SetEnvironmentVariable('Path', ($k -join ';'), 'User'); 'removed' }`, psQuote(dir))
+	out, err := ins.run("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	if err != nil {
+		fmt.Fprintf(ins.out, "Couldn't take %s off your PATH (%v); remove it in Settings → System → About → Advanced system settings → Environment Variables.\n", dir, err)
+		return
+	}
+	if strings.Contains(out, "removed") {
+		fmt.Fprintln(ins.out, "Took leftoff's folder off your PATH.")
+	}
+}
+
 // stdinIsTerminal reports whether a person can answer questions; a file
 // check isn't enough (/dev/null is a character device too).
 func stdinIsTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }

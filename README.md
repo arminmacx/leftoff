@@ -77,6 +77,10 @@ Prefer to download it yourself? Every build is on the [releases page](https://gi
 
 Claude Code shows you the command the plugin runs and asks you to accept it. That command downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums, and keeps your memory on this computer, with no questions. leftoff then tells you that your next session starts recording. To connect other AI tools later, or to use a leftoff server, run `leftoff install` in a terminal.
 
+- The desktop app may only say that the command hasn't been reviewed yet. Accept it in `/plugin` in a terminal session, or run `claude plugin install leftoff@leftoff` in a terminal.
+- The desktop app and the terminal share one list of marketplaces, so add leftoff in only one of them. Adding it a second time in a different form (the repo's URL in one, `arminmacx/leftoff` in the other) fails with "its source doesn't match".
+- If you installed leftoff with the installer above and connected Claude Code, the plugin is already there: skip this.
+
 **2. Answer a few questions.** The installer starts by itself and asks:
 
 - where your memory should live: on this computer (the usual choice), or on a leftoff server that several computers share

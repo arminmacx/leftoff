@@ -18,6 +18,7 @@ import (
 	"github.com/arminmacx/leftoff/internal/adapter/codex"
 	"github.com/arminmacx/leftoff/internal/adapter/copilot"
 	"github.com/arminmacx/leftoff/internal/helper"
+	"github.com/arminmacx/leftoff/internal/proc"
 	"github.com/arminmacx/leftoff/internal/remote"
 )
 
@@ -145,17 +146,19 @@ func uninstallCommand(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		// A running program can't delete itself on Windows.
-		fmt.Printf("\nLast steps: delete the folder %s (close this window first), and remove it from your PATH\n"+
-			"(Settings → System → About → Advanced system settings → Environment Variables → Path).\n", filepath.Dir(exe))
-		return nil
-	}
 	remove, err := ins.confirm(fmt.Sprintf("Remove the leftoff program (%s)?", exe), true)
 	if err != nil {
 		return err
 	}
-	if remove {
+	if remove && runtime.GOOS == "windows" {
+		// A running program can't delete itself on Windows: a hidden
+		// PowerShell does it once this command has ended.
+		if err := proc.Hide(removeProgramCommand(os.Getpid(), filepath.Dir(exe))).Start(); err != nil {
+			return fmt.Errorf("removing %s: %w", exe, err)
+		}
+		ins.removeFromPath(filepath.Dir(exe))
+		fmt.Println("The leftoff program is deleted as soon as this command ends.")
+	} else if remove {
 		if err := os.Remove(exe); err != nil {
 			return fmt.Errorf("removing %s: %w", exe, err)
 		}
@@ -169,6 +172,25 @@ func uninstallCommand(dir string, args []string) error {
 	fmt.Println("\nleftoff is uninstalled.")
 	return nil
 }
+
+// removeProgramCommand deletes leftoff's programs on Windows (leftoff.exe,
+// leftoffw.exe and copies moved aside by updates) from dir once process
+// pid has ended, then the folder if nothing else is in it.
+func removeProgramCommand(pid int, dir string) *exec.Cmd {
+	script := fmt.Sprintf(`$ErrorActionPreference = 'SilentlyContinue'; Wait-Process -Id %d -Timeout %d; $d = %s; `+
+		`foreach ($i in 1..%d) { $left = @(Get-ChildItem -LiteralPath $d -File | Where-Object { $_.Name -match '^leftoffw?(\.old-.+)?\.exe$' }); `+
+		`if ($left.Count -eq 0) { break }; $left | Remove-Item -Force; Start-Sleep -Milliseconds 500 }; `+
+		`if (@(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) { Remove-Item -LiteralPath $d -Force }`,
+		pid, int(programRemoveWait/time.Second), psQuote(dir), programRemoveTries)
+	return exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+}
+
+// How long the Windows clean-up waits for uninstall to end, and how many
+// times (half a second apart) it tries a program file that's still in use.
+const (
+	programRemoveWait  = time.Minute
+	programRemoveTries = 10
+)
 
 // stopHelper asks a running helper to stop; it reports whether one did.
 func stopHelper() bool {
