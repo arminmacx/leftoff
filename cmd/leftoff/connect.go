@@ -85,6 +85,7 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	settingsPath := fs.String("settings", "", "Claude Code settings file to change (default ~/.claude/settings.json)")
 	noMCP := fs.Bool("no-mcp", false, "only add hooks; don't register the MCP server")
+	local := fs.Bool("local", false, "add the plugin from leftoff's data folder, not from GitHub (the desktop app then doesn't list it)")
 	if len(args) > 0 && args[0] == copilot.Tool {
 		return connectCopilot(dir, explicitDir, args[1:])
 	}
@@ -113,6 +114,9 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 		return err
 	}
 	dataArgs := claudeDataArgs(dir, explicitDir)
+	// The plugin from GitHub runs `leftoff claude-plugin`, which writes
+	// the default: all of Claude Code, the default data folder, with MCP.
+	fromGitHub := !*local && *settingsPath == "" && dataArgs == nil && !*noMCP && addFromGitHub(path)
 	settings, err := readSettings(path)
 	if err != nil {
 		return err
@@ -127,7 +131,11 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("leftoff added to Claude Code as a plugin (settings:", path+")")
+	if fromGitHub {
+		fmt.Println("leftoff added to Claude Code as a plugin from GitHub (settings:", path+")")
+	} else {
+		fmt.Println("leftoff added to Claude Code as a plugin (settings:", path+")")
+	}
 	if backup != "" {
 		fmt.Println("previous settings saved as", backup)
 	}

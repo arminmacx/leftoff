@@ -52,7 +52,17 @@ leftoff writes these notes itself from what happens in your sessions: what you a
 
 ## Get started
 
-**1. Install it.** Open a terminal and paste one line.
+There are three ways to install leftoff. They all give you the same leftoff; pick the one that fits.
+
+| Way | Best for | Memory |
+|---|---|---|
+| [**A. One line in a terminal**](#a-one-line-in-a-terminal-recommended) (recommended) | any AI tool, or several | on this computer or on a leftoff server: it asks |
+| [**B. From inside Claude Code**](#b-from-inside-claude-code-as-a-plugin) | Claude Code only | on this computer |
+| [**C. Download it yourself**](#c-download-it-yourself) | when you'd rather not run a script | it asks, as in A |
+
+### A. One line in a terminal (recommended)
+
+**1. Run the installer.** Open a terminal and paste one line.
 
 On macOS or Linux:
 
@@ -66,29 +76,52 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/arminmacx/leftoff/main/install.ps1 | iex
 ```
 
-Prefer to download it yourself? Every build is on the [releases page](https://github.com/arminmacx/leftoff/releases). Unpack it and run `leftoff install` (on Windows: `.\leftoff.exe install`). It copies leftoff to its own folder and puts that folder on your PATH, so afterwards `leftoff` works in any new terminal and you can delete the download. A terminal that was already open doesn't see the change: on Windows, close the terminal app completely (also VS Code) and open it again.
+It downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums, and puts it in its own folder on your PATH (`~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\leftoff` on Windows).
 
-**Only use Claude Code?** You can install leftoff from inside Claude Code instead, as a plugin:
+**2. Answer a few questions.** The installer asks:
+
+- where your memory should live: on this computer (the usual choice), or on a leftoff server that several computers share (see [Use it on several computers](#use-it-on-several-computers))
+- which of your AI tools to connect (it lists the ones it found)
+
+**3. Accept leftoff's plugin in Claude Code.** If you connect Claude Code, the installer adds leftoff as a plugin from GitHub, and Claude Code shows you the command that plugin runs: it only starts the leftoff you just installed. Answer `y`. The plugin then also shows in the Claude desktop app's plugin list. If you answer `n`, or GitHub can't be reached, leftoff adds the plugin from its own folder instead. It works the same, in the terminal and in the desktop app, but the desktop app doesn't list it.
+
+**4. Work as usual.** Start a new session in a connected tool. When that session has finished, the next one in the same project gets leftoff's note.
+
+A terminal that was already open doesn't see leftoff's folder on the PATH yet: open a new one. On Windows, close the terminal app completely (every window, also VS Code) and open it again.
+
+### B. From inside Claude Code, as a plugin
+
+Only use Claude Code? Install leftoff without leaving it. In Claude Code in a terminal, type:
 
 ```
 /plugin marketplace add arminmacx/leftoff
 /plugin install leftoff@leftoff
 ```
 
-Claude Code shows you the command the plugin runs and asks you to accept it. That command downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums, and keeps your memory on this computer, with no questions. leftoff then tells you that your next session starts recording. The plugin can't ask questions, so your memory stays on this computer. To use a leftoff server instead, or to connect other AI tools, run `leftoff install` in a terminal.
+Claude Code shows you the command the plugin runs and asks you to accept it. That command downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums and sets it up, with no questions. Your next message shows:
 
-- The desktop app may only say that the command hasn't been reviewed yet. Accept it in `/plugin` in a terminal session, or run `claude plugin install leftoff@leftoff` in a terminal.
-- The desktop app and the terminal share one list of marketplaces, so add leftoff in only one of them. Adding it a second time in a different form (the repo's URL in one, `arminmacx/leftoff` in the other) fails with "its source doesn't match".
-- If you installed leftoff with the installer above and connected Claude Code, the plugin is already there: skip this.
+```text
+◆ leftoff · installed. Your next session starts recording: start a new one, or type /clear. …
+```
 
-**2. Answer a few questions.** The installer starts by itself and asks:
+Start a new session (or type `/clear`) and leftoff records from then on. The plugin also shows in the Claude desktop app, which uses the same plugins.
 
-- where your memory should live: on this computer (the usual choice), or on a leftoff server that several computers share
-- which of your AI tools to connect (it lists the ones it found)
+Good to know:
 
-**3. Work as usual.** Start a session in a connected tool and work. When that session has finished, the next one in the same project gets leftoff's note.
+- **The plugin can't ask questions**, so your memory stays on this computer. To use a leftoff server instead, or to connect other AI tools, run `leftoff install` in a terminal later (open a new terminal first, so it finds `leftoff`).
+- **In the desktop app** you can add the marketplace, but it may only say that the plugin's command "has not been reviewed yet, so it was not run". Accept it once in a terminal: in Claude Code type `/plugin` and open leftoff, or run `claude plugin install leftoff@leftoff`. The desktop app then has it too.
+- **Add the marketplace only once.** The desktop app and the terminal share one list of marketplaces. Adding it a second time in a different form, such as the repo's URL in one and `arminmacx/leftoff` in the other, fails with "its source doesn't match its extraKnownMarketplaces entry". When it's already added, go straight to `/plugin`.
+- **Already installed leftoff with way A or C and connected Claude Code?** The plugin is already there: skip this.
 
-**Updates.** Once a day leftoff asks GitHub whether a newer version is out. When one is, the line under the leftoff logo at session start says so. Run `leftoff update` in any terminal, or inside Claude Code as `! leftoff update`. It downloads the new version, checks it against the release's checksums and replaces the old one in place. Your memory and settings stay.
+### C. Download it yourself
+
+Every build is on the [releases page](https://github.com/arminmacx/leftoff/releases). Download the one for your system, unpack it and run `leftoff install` in a terminal (on Windows: `.\leftoff.exe install`). It copies leftoff to its own folder and puts that folder on your PATH, so you can delete the download afterwards. Then go on as in A, from step 2.
+
+On Windows the download isn't signed yet, so Windows may warn about an unknown developer: choose **More info → Run anyway**.
+
+### Updates
+
+Once a day leftoff asks GitHub whether a newer version is out. When one is, the line under the leftoff logo at session start says so. Run `leftoff update` in any terminal, or inside Claude Code as `! leftoff update`. It downloads the new version, checks it against the release's checksums and replaces the old one in place. Your memory and settings stay. This works the same whichever way you installed.
 
 ## Open the dashboard
 
@@ -131,7 +164,7 @@ What you'll find there:
 
 The installer does this for you. Each tool keeps its own memory per project; switch on sharing on a project's page and they all read the same one.
 
-In Claude Code, leftoff is a plugin. You see it in `/plugin`, and in the desktop app under **+ › Plugins › Manage plugins**, where you can turn it off and on again.
+In Claude Code, leftoff is a plugin: you see it in `/plugin`, where you can turn it off and on again. When it was added from GitHub (way B, or way A when you accepted Claude Code's question), the desktop app lists it too, under **+ › Plugins › Manage plugins**. `leftoff connect claude-code -local` adds it from leftoff's own folder without asking; the desktop app then uses it but doesn't list it.
 
 Copilot CLI asks before the AI uses any tool from another program, folder by folder. leftoff approves its four memory tools that only read (`resume`, `search`, `get`, `timeline`) in Copilot for each folder where you start a Copilot session, so from your second session in a folder Copilot no longer asks about them. Saving a note (`save`) still asks. `leftoff disconnect copilot-cli` takes approvals for those four tools out of every folder again, including any you gave Copilot yourself.
 
@@ -273,7 +306,7 @@ leftoff isn't signed yet. On Windows choose **More info → Run anyway**. On mac
 leftoff uninstall
 ```
 
-It disconnects your AI tools and removes leftoff. It asks before deleting your memory, and keeps it unless you say yes. A server in Docker stays until you remove it with `docker rm -f leftoff-server` (and `docker volume rm leftoff-data` to delete its memory too).
+It works the same whichever way you installed. It disconnects your AI tools (also leftoff's plugin in Claude Code and the desktop app), stops leftoff, takes its folder off your PATH and deletes the program. On Windows the program is deleted a moment after the command ends, because a running program can't delete itself there. It asks before deleting your memory, and keeps it unless you say yes, so installing again picks it up. A server in Docker stays until you remove it with `docker rm -f leftoff-server` (and `docker volume rm leftoff-data` to delete its memory too).
 
 <details>
 <summary>How it works under the hood</summary>

@@ -864,7 +864,11 @@ func (ins *installer) connectTools(choice string) error {
 	}
 	for _, t := range chosen {
 		fmt.Fprintf(ins.out, "\nConnecting %s…\n", t.name)
-		if err := connectCommand(ins.dir, ins.explicitDir, []string{t.id}); err != nil {
+		args := []string{t.id}
+		if ins.yes && t.id == claudecode.Tool {
+			args = append(args, "-local") // from GitHub, Claude Code would ask to accept its command
+		}
+		if err := connectCommand(ins.dir, ins.explicitDir, args); err != nil {
 			fmt.Fprintf(ins.out, "Couldn't connect %s: %v\n", t.name, err)
 		}
 	}

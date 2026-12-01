@@ -10,8 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
+	"github.com/arminmacx/leftoff/internal/proc"
+	"golang.org/x/term"
 )
 
 // leftoff reaches Claude Code as a plugin, so it is listed, and can be
@@ -183,6 +186,70 @@ func addPlugin(settings map[string]any, root string) bool {
 	}
 	enabled[pluginID] = true
 	settings["enabledPlugins"] = enabled
+	return true
+}
+
+// githubMarketplace is where leftoff's plugin is published: added from
+// there, the desktop app lists it (a marketplace in a folder it doesn't).
+const githubMarketplace = "arminmacx/leftoff"
+
+// addFromGitHub installs leftoff's plugin from GitHub with the claude
+// command and reports whether it did. Claude Code shows the command the
+// plugin runs (it starts this leftoff) and asks the user to accept it, so
+// this needs a person at a terminal outside a Claude Code session (one
+// there refuses). Claude Code refuses to add the marketplace from GitHub
+// while the settings name it with another source, so leftoff's own folder
+// marketplace is removed first. When it doesn't work out, the GitHub
+// marketplace is removed again and the caller adds the folder one, as
+// before.
+func addFromGitHub(settingsPath string) bool {
+	claude, err := exec.LookPath("claude")
+	if err != nil || !stdinIsTerminal() || !term.IsTerminal(int(os.Stdout.Fd())) || os.Getenv("CLAUDECODE") != "" {
+		return false
+	}
+	exe, err := executable()
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" { // the plugin's command looks for leftoff only there
+		if d, err := installDir("windows"); err != nil || !sameDir(filepath.Dir(exe), d) {
+			return false
+		}
+	}
+	settings, err := readSettings(settingsPath)
+	if err != nil {
+		return false
+	}
+	markets, _ := settings["extraKnownMarketplaces"].(map[string]any)
+	switch marketplaceSourceKind(markets[marketplaceName]) {
+	case "github", "git":
+		return true // added from GitHub already (the plugin, or the desktop app)
+	case "directory":
+		// Taken back from the folder; it comes back there if GitHub fails.
+		run := func(args ...string) { _ = proc.Hide(exec.Command(claude, args...)).Run() }
+		run("plugin", "uninstall", pluginID, "--scope", "user")
+		run("plugin", "marketplace", "remove", marketplaceName)
+	case "":
+	default:
+		return false
+	}
+	// The plugin's command finds leftoff on the PATH: this one first.
+	env := append(os.Environ(), "PATH="+filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	add := exec.Command(claude, "plugin", "marketplace", "add", githubMarketplace)
+	add.Env = env
+	if out, err := proc.Hide(add).CombinedOutput(); err != nil {
+		fmt.Printf("Couldn't add leftoff's plugin from GitHub (%v): %s\nAdding it from leftoff's folder instead.\n", err, strings.TrimSpace(string(out)))
+		return false
+	}
+	fmt.Println("Claude Code now shows the command leftoff's plugin runs (it only starts the leftoff you just installed) and asks you to accept it. Answer y so the desktop app lists the plugin too.")
+	install := exec.Command(claude, "plugin", "install", pluginID, "--scope", "user")
+	install.Env = env
+	install.Stdin, install.Stdout, install.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if install.Run() != nil {
+		_ = proc.Hide(exec.Command(claude, "plugin", "marketplace", "remove", marketplaceName)).Run()
+		fmt.Println("Not installed from GitHub; adding leftoff's plugin from its folder instead (it works the same, but the desktop app doesn't list it).")
+		return false
+	}
 	return true
 }
 
