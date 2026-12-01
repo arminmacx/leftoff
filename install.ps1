@@ -28,10 +28,17 @@ try {
   $line = Get-Content "$tmp\SHA256SUMS" | Where-Object { $_ -match "\s$([regex]::Escape("$name.zip"))$" } | Select-Object -First 1
   if (-not $line) { throw "the checksum file doesn't list $name.zip" }
   $want = ($line -split '\s+')[0].ToLower()
-  $got = (Get-FileHash "$tmp\$name.zip" -Algorithm SHA256).Hash.ToLower()
+  # .NET instead of Get-FileHash and Expand-Archive: those load from
+  # modules, and Windows PowerShell started from PowerShell 7 (as Claude
+  # Code started from a PowerShell 7 terminal runs it) looks for them in
+  # PowerShell 7's module folders and doesn't find them.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $zip = [IO.File]::OpenRead("$tmp\$name.zip")
+  try { $got = -join ($sha.ComputeHash($zip) | ForEach-Object { $_.ToString('x2') }) } finally { $zip.Dispose(); $sha.Dispose() }
   if ($got -ne $want) { throw "the download doesn't match its checksum; nothing was installed" }
 
-  Expand-Archive "$tmp\$name.zip" -DestinationPath $tmp
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory("$tmp\$name.zip", $tmp)
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\leftoff'
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   # A running leftoff.exe can't be overwritten, but it can be renamed; old
