@@ -129,6 +129,47 @@ func TestConnectLeavesPluginTurnedOff(t *testing.T) {
 	}
 }
 
+// Added from leftoff's GitHub marketplace, the plugin keeps coming from
+// there: connecting again (as leftoff update does) mustn't switch it back.
+func TestConnectKeepsGitHubMarketplace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"extraKnownMarketplaces": {"leftoff": {"source": {"source": "github", "repo": "arminmacx/leftoff"}}}, "enabledPlugins": {"`+pluginID+`": true}}`), 0o600)
+	if err := connectCommand(t.TempDir(), true, []string{"claude-code", "-settings", path}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `"github"`) || strings.Contains(string(data), `"directory"`) {
+		t.Fatalf("marketplace source changed: %s", data)
+	}
+	if !claudecode.Connected(path) {
+		t.Fatal("plugin no longer on")
+	}
+}
+
+// Claude Code reads exactly one line from the plugin command: the folder.
+func TestClaudePluginPrintsOnlyItsFolder(t *testing.T) {
+	dir := t.TempDir()
+	out, _ := os.CreateTemp(t.TempDir(), "out")
+	defer out.Close()
+	old := os.Stdout
+	os.Stdout = out
+	err := claudePluginCommand(dir, true, []string{"-welcome"})
+	os.Stdout = old
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out.Name())
+	want := filepath.Join(dir, pluginDirName, pluginName)
+	if string(data) != want+"\n" {
+		t.Fatalf("stdout %q, want only %q", data, want)
+	}
+	for _, f := range []string{filepath.Join(want, ".claude-plugin", "plugin.json"), filepath.Join(want, "hooks", "hooks.json"), filepath.Join(want, ".mcp.json"), filepath.Join(dir, welcomeFile)} {
+		if !fileExists(f) {
+			t.Fatalf("%s missing", f)
+		}
+	}
+}
+
 // Claude Code keeps a copy per plugin version: what the plugin runs must
 // change the version, or Claude Code keeps running the old copy.
 func TestPluginVersionFollowsWhatItRuns(t *testing.T) {

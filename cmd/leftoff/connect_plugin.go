@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -56,6 +57,48 @@ func anys(ss []string) []any {
 		out[i] = s
 	}
 	return out
+}
+
+// welcomeFile, in the data folder, marks leftoff as just installed by its
+// Claude Code plugin. Until a session starts, the plugin's hooks record
+// nothing and tell the user once that recording starts with the next
+// session (the plugin was turned on in a session already running).
+const welcomeFile = "claude-welcome"
+
+// claudePluginCommand runs `leftoff claude-plugin`: the command that
+// leftoff's GitHub marketplace has Claude Code run to install the plugin
+// (a "command" plugin source), at install and once per session. It writes
+// the plugin and prints its folder, the one line Claude Code reads.
+func claudePluginCommand(dir string, explicitDir bool, args []string) error {
+	fs := flag.NewFlagSet("claude-plugin", flag.ContinueOnError)
+	welcome := fs.Bool("welcome", false, "leftoff was just installed for the plugin: say when recording starts")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	exe, err := toolExecutable()
+	if err != nil {
+		return err
+	}
+	root, err := writePlugin(dir, exe, claudeDataArgs(dir, explicitDir), true)
+	if err != nil {
+		return err
+	}
+	if *welcome {
+		if err := os.WriteFile(filepath.Join(dir, welcomeFile), nil, 0o600); err != nil {
+			return err
+		}
+	}
+	fmt.Println(filepath.Join(root, pluginName))
+	return nil
+}
+
+// claudeDataArgs names the data folder in the plugin's commands when it
+// isn't the default one.
+func claudeDataArgs(dir string, explicitDir bool) []string {
+	if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
+		return []string{"-data-dir", dir}
+	}
+	return nil
 }
 
 // writePlugin writes the marketplace with leftoff's plugin into the data
@@ -123,7 +166,12 @@ func addPlugin(settings map[string]any, root string) bool {
 	if markets == nil {
 		markets = map[string]any{}
 	}
-	markets[marketplaceName] = map[string]any{"source": map[string]any{"source": "directory", "path": root}}
+	// Added from GitHub (or another git source), Claude Code takes the
+	// plugin from there: it runs `leftoff claude-plugin`, which writes the
+	// same files. Only leftoff's own folder source is set here.
+	if kind := marketplaceSourceKind(markets[marketplaceName]); kind == "" || kind == "directory" {
+		markets[marketplaceName] = map[string]any{"source": map[string]any{"source": "directory", "path": root}}
+	}
 	settings["extraKnownMarketplaces"] = markets
 	enabled, _ := settings["enabledPlugins"].(map[string]any)
 	if enabled == nil {
@@ -136,6 +184,15 @@ func addPlugin(settings map[string]any, root string) bool {
 	enabled[pluginID] = true
 	settings["enabledPlugins"] = enabled
 	return true
+}
+
+// marketplaceSourceKind is a marketplace entry's source type ("directory",
+// "github", ...), or "" when there is none.
+func marketplaceSourceKind(entry any) string {
+	m, _ := entry.(map[string]any)
+	src, _ := m["source"].(map[string]any)
+	kind, _ := src["source"].(string)
+	return kind
 }
 
 // removePlugin drops the plugin's settings entries.

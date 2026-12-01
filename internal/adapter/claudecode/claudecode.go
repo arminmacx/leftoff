@@ -375,8 +375,15 @@ const (
 
 // SavedLine is the Stop hook's output: one short line shown to the user.
 // Claude Code shows "systemMessage" to the user, not to the model.
-func SavedLine(title string) ([]byte, error) {
-	line := savedMark + savedLabel + " · saved: " + title
+func SavedLine(title string) ([]byte, error) { return NoticeLine("saved: " + title) }
+
+// Welcome is shown once when leftoff's plugin is turned on in a session
+// that is already running: leftoff records from the next session.
+const Welcome = "installed. Your next session starts recording: start a new one, or type /clear."
+
+// NoticeLine is one line shown to the user in the saved line's style.
+func NoticeLine(text string) ([]byte, error) {
+	line := savedMark + savedLabel + " · " + text
 	if inTerminal() {
 		line = ansiGreen + line + ansiReset
 	}

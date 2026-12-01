@@ -65,6 +65,7 @@ Usage:
   leftoff unpair                      stop using the server; this computer uses its local memory again
   leftoff connect claude-code         add leftoff to Claude Code as a plugin (hooks and MCP server)
   leftoff disconnect claude-code      remove them again
+  leftoff claude-plugin               write the Claude Code plugin and print its folder (run by Claude Code when installing it)
   leftoff connect copilot-cli         add leftoff's hooks and MCP server to GitHub Copilot CLI
   leftoff disconnect copilot-cli      remove them again
   leftoff connect antigravity         add leftoff's hooks and MCP server to Antigravity CLI (agy)
@@ -147,6 +148,8 @@ func run(args []string, logger *slog.Logger) error {
 		return connectCommand(dir, *dataDir != "", rest[1:])
 	case "disconnect":
 		return disconnectCommand(dir, rest[1:])
+	case "claude-plugin":
+		return claudePluginCommand(dir, *dataDir != "", rest[1:])
 	case "bench":
 		return benchCommand(rest[1:])
 	case "ui":

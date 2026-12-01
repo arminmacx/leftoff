@@ -66,6 +66,11 @@ func runHook(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if ad.ID() == claudecode.Tool {
+		if done, err := claudeWelcome(dir, call); done || err != nil {
+			return err
+		}
+	}
 	events := call.Events
 	prefs, err := settings.Load(dir)
 	if err != nil {
@@ -163,6 +168,44 @@ func runHook(dir string, args []string) error {
 	default:
 		return helper.Ensure(ctx, dir, addr, 0)
 	}
+}
+
+// claudeWelcome: while welcomeFile (or its told copy) is there, the plugin
+// was turned on in a Claude Code session that was already running, so
+// nothing is recorded. The first prompt, where Claude Code shows the line,
+// tells the user once: it takes the file by renaming it, so two hooks at
+// once can't both tell, and the told copy keeps that session's ID. A start
+// of any other session removes both; that session's own start (compacted
+// or resumed) doesn't. It reports whether the event is done with.
+func claudeWelcome(dir string, call adapter.Call) (bool, error) {
+	path := filepath.Join(dir, welcomeFile)
+	told := path + ".told"
+	if !fileExists(path) && !fileExists(told) {
+		return false, nil
+	}
+	if call.Start {
+		if s, err := os.ReadFile(told); err == nil && call.Session != "" && string(s) == call.Session {
+			return true, nil
+		}
+		for _, p := range []string{path, told} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	if !call.Prompt || os.Rename(path, told) != nil {
+		return true, nil // not shown here, or already told
+	}
+	if err := os.WriteFile(told, []byte(call.Session), 0o600); err != nil {
+		return true, err
+	}
+	out, err := claudecode.NoticeLine(claudecode.Welcome)
+	if err != nil {
+		return true, err
+	}
+	_, err = os.Stdout.Write(append(out, '\n'))
+	return true, err
 }
 
 // writeStart prints what the tool shows and gives the AI at session start.

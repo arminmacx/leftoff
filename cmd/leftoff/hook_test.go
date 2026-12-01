@@ -119,3 +119,41 @@ func TestStartProblem(t *testing.T) {
 		t.Fatalf("other errors: %q", got)
 	}
 }
+
+// Turned on in a running session, the plugin says once that recording
+// starts with the next session and records nothing until one starts.
+func TestWelcomeOnceThenRecordFromNextSession(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, welcomeFile), nil, 0o600)
+	spooled := func() string {
+		data, _ := os.ReadFile(filepath.Join(dir, "spool", "active.jsonl"))
+		return string(data)
+	}
+	// An event Claude Code shows nothing for doesn't use up the welcome.
+	if out := runHookWith(t, dir, "PostToolUse", `{"session_id":"old","cwd":"/home/u/app","tool_name":"Read","tool_input":{"file_path":"/home/u/app/a.go"}}`); out != "" {
+		t.Fatalf("output on a tool event: %q", out)
+	}
+	out := runHookWith(t, dir, "UserPromptSubmit", `{"session_id":"old","cwd":"/home/u/app","prompt":"first prompt"}`)
+	if !strings.Contains(out, "◆ leftoff · installed. Your next session starts recording") {
+		t.Fatalf("no welcome: %q", out)
+	}
+	if out := runHookWith(t, dir, "UserPromptSubmit", `{"session_id":"old","cwd":"/home/u/app","prompt":"second prompt"}`); out != "" {
+		t.Fatalf("welcome shown twice: %q", out)
+	}
+	// The same session compacted is still the one running at install.
+	runHookWith(t, dir, "SessionStart", `{"session_id":"old","cwd":"/home/u/app","source":"compact"}`)
+	runHookWith(t, dir, "UserPromptSubmit", `{"session_id":"old","cwd":"/home/u/app","prompt":"after compact prompt"}`)
+	if strings.Contains(spooled(), "prompt") || strings.Contains(spooled(), "a.go") || strings.Contains(spooled(), `"old"`) {
+		t.Fatalf("the session running at install was recorded: %s", spooled())
+	}
+	runHookWith(t, dir, "SessionStart", `{"session_id":"new","cwd":"/home/u/app","source":"clear"}`)
+	runHookWith(t, dir, "UserPromptSubmit", `{"session_id":"new","cwd":"/home/u/app","prompt":"new work"}`)
+	if !strings.Contains(spooled(), "new work") {
+		t.Fatal("the next session was not recorded")
+	}
+	for _, name := range []string{welcomeFile, welcomeFile + ".told"} {
+		if fileExists(filepath.Join(dir, name)) {
+			t.Fatalf("%s left after a session started", name)
+		}
+	}
+}

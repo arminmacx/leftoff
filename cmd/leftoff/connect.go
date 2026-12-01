@@ -112,10 +112,7 @@ func connectCommand(dir string, explicitDir bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	var dataArgs []string
-	if explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != "" {
-		dataArgs = []string{"-data-dir", dir}
-	}
+	dataArgs := claudeDataArgs(dir, explicitDir)
 	settings, err := readSettings(path)
 	if err != nil {
 		return err

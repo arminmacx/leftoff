@@ -6,6 +6,11 @@
 # $env:LEFTOFF_VERSION = 'v1.2.3' picks a release; $env:LEFTOFF_BASE_URL a mirror.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# $env:LEFTOFF_PLUGIN = '1': run by leftoff's Claude Code plugin when it's
+# installed. Claude Code reads one line of output, the plugin's folder, so
+# everything else goes to stderr.
+$plugin = $env:LEFTOFF_PLUGIN -eq '1'
+function Say($text) { if ($plugin) { [Console]::Error.WriteLine($text) } else { Write-Host $text } }
 
 $repo = 'arminmacx/leftoff'
 if ($env:LEFTOFF_BASE_URL) { $base = $env:LEFTOFF_BASE_URL }
@@ -17,7 +22,7 @@ $name = "leftoff_windows_$arch"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("leftoff-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-  Write-Host "Downloading leftoff for windows/$arch..."
+  Say "Downloading leftoff for windows/$arch..."
   Invoke-WebRequest "$base/$name.zip" -OutFile "$tmp\$name.zip" -UseBasicParsing
   Invoke-WebRequest "$base/SHA256SUMS" -OutFile "$tmp\SHA256SUMS" -UseBasicParsing
   $line = Get-Content "$tmp\SHA256SUMS" | Where-Object { $_ -match "\s$([regex]::Escape("$name.zip"))$" } | Select-Object -First 1
@@ -44,12 +49,22 @@ try {
     $newPath = if ($userPath) { $userPath.TrimEnd(';') + ";$dest" } else { $dest }
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
     $env:Path += ";$dest"
-    Write-Host "Added $dest to your PATH (new terminals will find leftoff)."
+    Say "Added $dest to your PATH (new terminals will find leftoff)."
   }
-  Write-Host ("Installed " + (& "$dest\leftoff.exe" version) + " in $dest")
+  Say ("Installed " + (& "$dest\leftoff.exe" version) + " in $dest")
 } finally {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 # leftoff is already in its folder: the installer must not copy it again.
 $env:LEFTOFF_INSTALL_RELAUNCHED = '1'
+if ($plugin) {
+  # Memory on this computer, no questions, no other tools touched; the
+  # plugin is Claude Code's connection. Windows PowerShell turns a native
+  # program's stderr into errors, which 'Stop' would end the script on.
+  $ErrorActionPreference = 'Continue'
+  & "$dest\leftoff.exe" install -mode local -tools none -yes 2>&1 | ForEach-Object { [Console]::Error.WriteLine("$_") }
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  & "$dest\leftoff.exe" claude-plugin -welcome
+  exit $LASTEXITCODE
+}
 if ($env:LEFTOFF_SKIP_SETUP -ne '1') { & "$dest\leftoff.exe" install }

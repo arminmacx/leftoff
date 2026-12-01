@@ -7,6 +7,11 @@
 # LEFTOFF_VERSION=v1.2.3 picks a release; LEFTOFF_BASE_URL a mirror.
 set -eu
 
+# LEFTOFF_PLUGIN=1: run by leftoff's Claude Code plugin when it's
+# installed. Claude Code reads one line of output, the plugin's folder, so
+# everything else goes to stderr.
+plugin="${LEFTOFF_PLUGIN:-}"
+if [ "$plugin" = 1 ]; then exec 3>&1 1>&2; fi
 repo="arminmacx/leftoff"
 bin_dir="${LEFTOFF_BIN:-$HOME/.local/bin}"
 if [ -n "${LEFTOFF_BASE_URL:-}" ]; then
@@ -73,6 +78,15 @@ path_note() {
   esac
 }
 
+if [ "$plugin" = 1 ]; then
+  # Memory on this computer, no questions, no other tools touched; the
+  # plugin is Claude Code's connection.
+  # 3>&-: the helper it starts must not hold Claude Code's output open,
+  # or Claude Code waits for it until the install times out.
+  LEFTOFF_INSTALL_RELAUNCHED=1 "$bin_dir/leftoff" install -mode local -tools none -yes </dev/null 3>&-
+  "$bin_dir/leftoff" claude-plugin -welcome >&3
+  exit 0
+fi
 if [ "${LEFTOFF_SKIP_SETUP:-}" = 1 ]; then
   path_note
   exit 0

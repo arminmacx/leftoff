@@ -68,6 +68,15 @@ irm https://raw.githubusercontent.com/arminmacx/leftoff/main/install.ps1 | iex
 
 Prefer to download it yourself? Every build is on the [releases page](https://github.com/arminmacx/leftoff/releases). Unpack it and run `leftoff install` (on Windows: `.\leftoff.exe install`). It copies leftoff to its own folder and puts that folder on your PATH, so afterwards `leftoff` works in any new terminal and you can delete the download. A terminal that was already open doesn't see the change: on Windows, close the terminal app completely (also VS Code) and open it again.
 
+**Only use Claude Code?** You can install leftoff from inside Claude Code instead, as a plugin:
+
+```
+/plugin marketplace add arminmacx/leftoff
+/plugin install leftoff@leftoff
+```
+
+Claude Code shows you the command the plugin runs and asks you to accept it. That command downloads leftoff from the [releases page](https://github.com/arminmacx/leftoff/releases), checks it against the release's checksums, and keeps your memory on this computer, with no questions. leftoff then tells you that your next session starts recording. To connect other AI tools later, or to use a leftoff server, run `leftoff install` in a terminal.
+
 **2. Answer a few questions.** The installer starts by itself and asks:
 
 - where your memory should live: on this computer (the usual choice), or on a leftoff server that several computers share
