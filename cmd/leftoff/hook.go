@@ -139,6 +139,9 @@ func runHook(dir string, args []string) error {
 		if n := update.Notice(dir, version); card != "" && n != "" && !prefs.UpdateCheckOff {
 			card = strings.TrimRight(card, "\n") + "\n" + n // the AI can mention it too
 		}
+		if part := codeCardPart(ctx, dir, events[0].Project, ad.ID(), events[0].Session); card != "" && part != "" {
+			card = strings.TrimRight(card, "\n") + "\n" + part
+		}
 		return writeStart(ad, card, prefs)
 	case call.TurnEnd:
 		if err := helper.Ensure(ctx, dir, addr, 0); err != nil {

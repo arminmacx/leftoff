@@ -71,3 +71,61 @@ func (d *DB) RecentChanges(ctx context.Context, key string, since time.Time, lim
 	}
 	return out, rows.Err()
 }
+
+// LastSession is the newest session of tool, other than except, that
+// changed the project's code, and its changes (one per definition, newest
+// first, at most limit).
+func (d *DB) LastSession(ctx context.Context, key, tool, except string, limit int) (string, []Change, error) {
+	var session string
+	err := d.db.QueryRowContext(ctx, `SELECT c.session FROM changes c JOIN projects p ON p.id = c.project_id
+		WHERE p.key = ? AND c.tool = ? AND c.session <> ? ORDER BY c.at DESC, c.id DESC LIMIT 1`, key, tool, except).Scan(&session)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	cs, err := d.changes(ctx, `p.key = ? AND c.tool = ? AND c.session = ?`, []any{key, tool, session}, limit)
+	return session, cs, err
+}
+
+// ChangedSince lists the project's changes after a time made by anyone but
+// one session (other tools, or outside any AI session), one per
+// definition, newest first.
+func (d *DB) ChangedSince(ctx context.Context, key string, since time.Time, tool, session string, limit int) ([]Change, error) {
+	return d.changes(ctx, `p.key = ? AND c.at > ? AND NOT (c.tool = ? AND c.session = ?)`,
+		[]any{key, since.UnixMilli(), tool, session}, limit)
+}
+
+// changes lists changes matching where, the newest per definition.
+func (d *DB) changes(ctx context.Context, where string, args []any, limit int) ([]Change, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT c.path, c.qname, c.kind, c.change, c.tool, c.session, max(c.at)
+		FROM changes c JOIN projects p ON p.id = c.project_id
+		WHERE `+where+` GROUP BY c.path, c.qname ORDER BY max(c.at) DESC, max(c.id) DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Change
+	for rows.Next() {
+		var c Change
+		var at int64
+		if err := rows.Scan(&c.Path, &c.Qname, &c.Kind, &c.Change, &c.Tool, &c.Session, &at); err != nil {
+			return nil, err
+		}
+		c.At = time.UnixMilli(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Line is where a definition starts now, 0 if it's gone.
+func (d *DB) Line(ctx context.Context, key, path, qname string) (int, error) {
+	var line int
+	err := d.db.QueryRowContext(ctx, `SELECT s.start_line FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND f.path = ? AND s.qname = ? ORDER BY s.start_line LIMIT 1`, key, path, qname).Scan(&line)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return line, err
+}
