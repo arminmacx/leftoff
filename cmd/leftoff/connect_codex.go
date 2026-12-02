@@ -41,10 +41,7 @@ func connectCodex(dir string, explicitDir bool, args []string) error {
 		return err
 	}
 	withDir := explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != ""
-	prefix := quoteArg(exe)
-	if withDir {
-		prefix += " -data-dir " + quoteArg(dir)
-	}
+	prefix := hookPrefix(exe, dir, withDir, true)
 
 	file, err := readSettings(path)
 	if err != nil {
@@ -93,7 +90,7 @@ func connectCodex(dir string, explicitDir bool, args []string) error {
 	cx, err := exec.LookPath("codex")
 	if err != nil {
 		fmt.Println("the codex command was not found; register the MCP server yourself with:")
-		fmt.Printf("  codex mcp add %s -- %s mcp -tool %s\n", mcpName, prefix, codex.Tool)
+		fmt.Println("  " + pasteLine(append([]string{"codex"}, mcpArgs...)...))
 		return nil
 	}
 	_ = exec.Command(cx, "mcp", "remove", mcpName).Run() // fine if it wasn't there

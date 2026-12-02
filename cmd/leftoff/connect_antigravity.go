@@ -32,10 +32,7 @@ func connectAntigravity(dir string, explicitDir bool, args []string) error {
 		return err
 	}
 	withDir := explicitDir || os.Getenv("LEFTOFF_DATA_DIR") != ""
-	prefix := quoteArg(exe)
-	if withDir {
-		prefix += " -data-dir " + quoteArg(dir)
-	}
+	prefix := hookPrefix(exe, dir, withDir, false)
 
 	file, err := readSettings(path)
 	if err != nil {
@@ -78,7 +75,7 @@ func connectAntigravity(dir string, explicitDir bool, args []string) error {
 	agy, err := exec.LookPath("agy")
 	if err != nil {
 		fmt.Println("the agy command was not found; register the MCP server yourself with:")
-		fmt.Printf("  agy mcp add %s -- %s mcp -tool %s\n", mcpName, prefix, antigravity.Tool)
+		fmt.Println("  " + pasteLine(append([]string{"agy"}, mcpArgs...)...))
 		return nil
 	}
 	if out, err := exec.Command(agy, mcpArgs...).CombinedOutput(); err != nil {

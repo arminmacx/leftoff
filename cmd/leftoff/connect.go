@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -37,6 +38,52 @@ func quoteArg(s string) string {
 		return s
 	}
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(s) + `"`
+}
+
+// hookPrefix starts a hook command with leftoff's path, and its data
+// folder when one was chosen, quoted for the shell the tool runs hooks in.
+// On Windows, Antigravity runs them with cmd.exe and Codex with PowerShell
+// (cmd.exe when it finds none): words with nothing either shell treats
+// specially stay bare, which both read the same way (SPEC.md §5.3).
+func hookPrefix(exe, dir string, withDir, powershell bool) string {
+	words := []string{exe}
+	if withDir {
+		words = append(words, "-data-dir", dir)
+	}
+	quoted := false
+	for i, w := range words {
+		switch {
+		case runtime.GOOS != "windows":
+			words[i] = quoteArg(w)
+		case plainWord.MatchString(w):
+		case powershell:
+			words[i], quoted = psQuote(w), true
+		default:
+			words[i] = `"` + w + `"` // a Windows path holds no double quote
+		}
+	}
+	if quoted {
+		return "& " + strings.Join(words, " ") // PowerShell runs a quoted path only after &
+	}
+	return strings.Join(words, " ")
+}
+
+// plainWord matches what cmd.exe and PowerShell both read as one plain
+// word (PowerShell 7.4+ expands a leading ~).
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_.:\\/-][A-Za-z0-9_.:~\\/-]*$`)
+
+// pasteLine quotes a command for the terminal people paste it into: sh on
+// macOS and Linux, PowerShell on Windows.
+func pasteLine(words ...string) string {
+	for i, w := range words {
+		switch {
+		case runtime.GOOS != "windows":
+			words[i] = quoteArg(w)
+		case !plainWord.MatchString(w):
+			words[i] = psQuote(w)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // psQuote quotes s for PowerShell: single quotes are literal there, and a
