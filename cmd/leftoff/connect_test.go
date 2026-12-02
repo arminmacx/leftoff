@@ -369,3 +369,54 @@ func TestConnectedReadsOddSettings(t *testing.T) {
 		t.Fatal("leftoff's hook not seen next to odd entries")
 	}
 }
+
+// After an update, a plugin from GitHub is refreshed in Claude Code; one
+// from leftoff's folder is left alone (connecting again rewrote it).
+func TestRefreshGitHubPlugin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in claude is a shell script")
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CLAUDECODE", "")
+	for _, c := range []struct {
+		kind string
+		want string
+	}{
+		{"github", "plugin update leftoff@leftoff --scope user\n"},
+		{"git", "plugin update leftoff@leftoff --scope user\n"},
+		{"directory", ""},
+	} {
+		os.Remove(calls)
+		settings := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(settings, []byte(`{"enabledPlugins":{"leftoff@leftoff":true},"extraKnownMarketplaces":{"leftoff":{"source":{"source":"`+c.kind+`"}}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refreshGitHubPlugin(settings, filepath.Join(bin, "leftoff"))
+		got, _ := os.ReadFile(calls)
+		if string(got) != c.want {
+			t.Errorf("%s: claude was run with %q, want %q", c.kind, got, c.want)
+		}
+	}
+	// Not from inside a Claude Code session, and not for a removed plugin.
+	for name, setup := range map[string]func(settings string){
+		"inside a session": func(string) { t.Setenv("CLAUDECODE", "1") },
+		"plugin removed": func(settings string) {
+			os.WriteFile(settings, []byte(`{"extraKnownMarketplaces":{"leftoff":{"source":{"source":"github"}}}}`), 0o600)
+		},
+	} {
+		os.Remove(calls)
+		t.Setenv("CLAUDECODE", "")
+		settings := filepath.Join(t.TempDir(), "settings.json")
+		os.WriteFile(settings, []byte(`{"enabledPlugins":{"leftoff@leftoff":true},"extraKnownMarketplaces":{"leftoff":{"source":{"source":"github"}}}}`), 0o600)
+		setup(settings)
+		refreshGitHubPlugin(settings, filepath.Join(bin, "leftoff"))
+		if got, _ := os.ReadFile(calls); len(got) != 0 {
+			t.Errorf("%s: claude was run with %q", name, got)
+		}
+	}
+}

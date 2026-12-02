@@ -121,7 +121,7 @@ On Windows the download isn't signed yet, so Windows may warn about an unknown d
 
 ### Updates
 
-Once a day leftoff asks GitHub whether a newer version is out. When one is, the line under the leftoff logo at session start says so. Run `leftoff update` in any terminal, or inside Claude Code as `! leftoff update`. It downloads the new version, checks it against the release's checksums and replaces the old one in place. Your memory and settings stay. This works the same whichever way you installed.
+Once a day leftoff asks GitHub whether a newer version is out. When one is, the line under the leftoff logo at session start says so. Run `leftoff update` in any terminal, or inside Claude Code as `! leftoff update`. It downloads the new version, checks it against the release's checksums and replaces the old one in place. Your memory and settings stay. It also updates leftoff's plugin in Claude Code; restart the Claude desktop app to see the new version there. This works the same whichever way you installed.
 
 ## Open the dashboard
 

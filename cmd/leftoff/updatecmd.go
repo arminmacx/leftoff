@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff/internal/helper"
 	"github.com/arminmacx/leftoff/internal/update"
 	"golang.org/x/term"
@@ -101,6 +102,7 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 
 	restart := stopHelper()
 	newExe := filepath.Join(home, names[0])
+	claudeUpdated := false
 	for _, t := range connectedTools(dir) {
 		cmdArgs := []string{}
 		if explicitDir {
@@ -112,6 +114,7 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 			continue
 		}
 		fmt.Printf("Updated leftoff in %s.\n", t.name)
+		claudeUpdated = claudeUpdated || t.id == claudecode.Tool
 	}
 	if restart { // it ran (an AI tool started it): the dashboard stays up, now on the new version
 		if err := helper.StartProgram(filepath.Join(home, names[len(names)-1]), dir, helper.Addr()); err != nil {
@@ -119,6 +122,11 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 		} else {
 			fmt.Println("leftoff runs again, on the new version.")
 		}
+	}
+	// After the helper is back: this asks GitHub and may take a moment.
+	// The plugin from GitHub always uses the default data folder.
+	if settings, err := claudecode.SettingsPath(); err == nil && claudeUpdated && !explicitDir {
+		refreshGitHubPlugin(settings, newExe)
 	}
 	fmt.Println("Done. AI sessions that are already open keep the old memory tools until you start a new one.")
 	return nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/arminmacx/leftoff/internal/adapter/claudecode"
 	"github.com/arminmacx/leftoff/internal/proc"
@@ -252,6 +254,60 @@ func addFromGitHub(settingsPath string) bool {
 	}
 	return true
 }
+
+// refreshGitHubPlugin has Claude Code take the new version of leftoff's
+// plugin after an update, when the plugin came from GitHub. Claude Code
+// keeps its own copy and refreshes it only when a session starts in a
+// terminal; the desktop app never does, so it kept showing the old version
+// (owner's Windows test, 2026-12-02: `claude plugin update` took the new
+// one without asking). A plugin from leftoff's folder needs nothing here:
+// connecting again rewrote it.
+func refreshGitHubPlugin(settingsPath, exe string) {
+	claude, err := exec.LookPath("claude")
+	if err != nil {
+		return
+	}
+	settings, err := readSettings(settingsPath)
+	if err != nil {
+		return
+	}
+	plugins, _ := settings["enabledPlugins"].(map[string]any)
+	markets, _ := settings["extraKnownMarketplaces"].(map[string]any)
+	if _, installed := plugins[pluginID]; !installed { // on or off; removed in /plugin: gone
+		return
+	}
+	if k := marketplaceSourceKind(markets[marketplaceName]); k != "github" && k != "git" {
+		return
+	}
+	byHand := fmt.Sprintf("claude plugin update %s --scope user", pluginID)
+	if os.Getenv("CLAUDECODE") != "" { // run from inside a Claude Code session: not from here
+		fmt.Printf("To show the new version in the Claude desktop app, run `%s` in a terminal.\n", byHand)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pluginRefreshTimeout)
+	defer cancel()
+	update := exec.CommandContext(ctx, claude, "plugin", "update", pluginID, "--scope", "user")
+	// The plugin's command finds leftoff on the PATH: the new one first.
+	update.Env = append(os.Environ(), "PATH="+filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if stdinIsTerminal() && term.IsTerminal(int(os.Stdout.Fd())) {
+		// Attached, so a question Claude Code asks (a changed command) reaches the person.
+		update.Stdin, update.Stdout, update.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err = update.Run()
+	} else {
+		var out []byte
+		if out, err = proc.Hide(update).CombinedOutput(); err != nil {
+			err = fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if err != nil {
+		fmt.Printf("Couldn't update leftoff's plugin in Claude Code (%v).\nRun `%s` in a terminal.\n", err, byHand)
+		return
+	}
+	fmt.Println("Updated leftoff's plugin in Claude Code (if the Claude desktop app is open, restart it to see the new version).")
+}
+
+// pluginRefreshTimeout bounds `claude plugin update`, which asks GitHub.
+const pluginRefreshTimeout = 2 * time.Minute
 
 // marketplaceSourceKind is a marketplace entry's source type ("directory",
 // "github", ...), or "" when there is none.
