@@ -104,6 +104,20 @@ func (d *DB) Touch(ctx context.Context, projectID int64, path string, st FileSta
 	return err
 }
 
+// ClaimWindow is how far back an AI session's edit claims the changes a
+// sweep found first in the same file (the memory tools check files before
+// answering, sometimes before the helper reads the session's edit).
+const ClaimWindow = 10 * time.Minute
+
+// Claim credits a file's recent changes that no session was credited with
+// to by.
+func (d *DB) Claim(ctx context.Context, projectID int64, path string, by Attribution, now time.Time) error {
+	_, err := d.db.ExecContext(ctx, `UPDATE changes SET tool = ?, session = ?
+		WHERE project_id = ? AND path = ? AND tool = '' AND at >= ?`,
+		by.Tool, by.Session, projectID, path, now.Add(-ClaimWindow).UnixMilli())
+	return err
+}
+
 // Apply stores updated files and drops removed ones, in one transaction.
 // With record set, what each file's definitions gained, lost or changed
 // (by their fingerprints) is kept in changes, credited to by.

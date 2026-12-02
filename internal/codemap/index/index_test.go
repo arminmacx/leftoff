@@ -132,6 +132,27 @@ func TestIndexProject(t *testing.T) {
 	}
 }
 
+// When a sweep reads a session's edit before the session's own run, the
+// session still gets the credit.
+func TestIndexClaimsSweptEdit(t *testing.T) {
+	ctx := context.Background()
+	data, root := t.TempDir(), t.TempDir()
+	write(t, root, "a.go", "package a\n\nfunc A() {}\n")
+	if _, err := Run(ctx, Options{DataDir: data, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "a.go", "package a\n\nfunc A() { println() }\n")
+	if _, err := Run(ctx, Options{DataDir: data, Root: root}); err != nil { // a memory tool's check
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, Options{DataDir: data, Root: root, Files: []string{"a.go"}, By: codemap.Attribution{Tool: "codex", Session: "s9"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(changes(t, data, root), "\n"); got != "changed a.go A by=codex/s9" {
+		t.Fatalf("changes: %s", got)
+	}
+}
+
 // A folder outside git is walked, skipping hidden and dependency folders.
 func TestIndexWithoutGit(t *testing.T) {
 	data, root := t.TempDir(), t.TempDir()

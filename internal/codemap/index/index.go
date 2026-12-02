@@ -137,6 +137,11 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		listed[rel] = true
 		if k, had := known[rel]; had && k.Size == info.Size() && k.MtimeNs == info.ModTime().UnixNano() {
 			st.Unchanged++
+			if opts.By.Tool != "" { // a sweep read this session's edit first
+				if err := db.Claim(ctx, pid, rel, opts.By, time.Now()); err != nil {
+					return st, err
+				}
+			}
 			continue
 		}
 		jobs = append(jobs, job{rel, info})
@@ -210,6 +215,11 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 			st.Unchanged++
 			if err := db.Touch(ctx, pid, r.update.Path, r.update.State); err != nil && firstErr == nil {
 				firstErr = err
+			}
+			if opts.By.Tool != "" { // a sweep read this session's edit first
+				if err := db.Claim(ctx, pid, r.update.Path, opts.By, time.Now()); err != nil && firstErr == nil {
+					firstErr = err
+				}
 			}
 		default:
 			st.Read++

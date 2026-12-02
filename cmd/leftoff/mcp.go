@@ -30,11 +30,12 @@ const (
 
 type mcpServer struct {
 	dir, addr, tool, project string
+	root                     string // the project folder as found, for reading its code
 }
 
-// readOnlyMCPTools only read leftoff's memory (Copilot approves them per
-// folder: copilot.Approve).
-var readOnlyMCPTools = []string{"resume", "search", "get", "timeline"}
+// readOnlyMCPTools only read leftoff's memory and code map (Copilot
+// approves them per folder: copilot.Approve).
+var readOnlyMCPTools = []string{"resume", "search", "get", "timeline", "code"}
 
 // Tool annotations (MCP): the memory tools only read leftoff's memory;
 // save only adds to it. Neither reaches outside leftoff.
@@ -119,7 +120,7 @@ func mcpCommand(dir string, args []string) error {
 		}
 		project = wd
 	}
-	m := &mcpServer{dir: dir, addr: helper.Addr(), tool: *tool, project: store.NormalizeProject(project)}
+	m := &mcpServer{dir: dir, addr: helper.Addr(), tool: *tool, project: store.NormalizeProject(project), root: project}
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "leftoff", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{
@@ -234,5 +235,6 @@ func mcpCommand(dir string, args []string) error {
 		}
 		return text(fmt.Sprintf("Saved #%d.", n.ID)), nil, nil
 	})
+	addCodeTool(server, m)
 	return server.Run(context.Background(), &mcp.StdioTransport{})
 }
