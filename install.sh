@@ -75,6 +75,12 @@ mkdir -p "$bin_dir"
 cp "$tmp/$name/leftoff" "$bin_dir/leftoff.new"
 chmod 755 "$bin_dir/leftoff.new"
 mv "$bin_dir/leftoff.new" "$bin_dir/leftoff"
+# leftoff-index reads code into leftoff's code map (versions that have it).
+if [ -f "$tmp/$name/leftoff-index" ]; then
+  cp "$tmp/$name/leftoff-index" "$bin_dir/leftoff-index.new"
+  chmod 755 "$bin_dir/leftoff-index.new"
+  mv "$bin_dir/leftoff-index.new" "$bin_dir/leftoff-index"
+fi
 echo "Installed $("$bin_dir/leftoff" version) in $bin_dir"
 
 # `leftoff install` puts the folder on the PATH; without it, say how.

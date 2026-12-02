@@ -29,6 +29,9 @@ jobs:
         run: |
           set -eu
           version="${GITHUB_REF_NAME#v}"
+          # leftoff-index holds the parsers for the languages the code map reads.
+          codemap_tags="grammar_subset grammar_subset_go grammar_subset_python gotreesitter_no_copyleft"
+          parsers=$(go list -m -f '{{.Dir}}' github.com/odvcencio/gotreesitter)
           mkdir -p build dist
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os="${target%/*}"; arch="${target#*/}"
@@ -43,6 +46,11 @@ jobs:
               CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
                 -ldflags "-s -w -H=windowsgui -X main.version=$version" -o "build/$name/leftoffw.exe" ./cmd/leftoff
             fi
+            idx=leftoff-index; [ "$os" = windows ] && idx=leftoff-index.exe
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -tags "$codemap_tags" \
+              -ldflags "-s -w -X main.version=$version" -o "build/$name/$idx" ./cmd/leftoff-index
+            cp "$parsers/LICENSE" "build/$name/third-party-licenses/gotreesitter-LICENSE.txt"
+            cp "$parsers/THIRD_PARTY_NOTICES" "build/$name/third-party-licenses/tree-sitter-grammars-NOTICES.txt"
             cp LICENSE README.md "build/$name/"
             cp internal/embed/model/LICENSE.txt "build/$name/third-party-licenses/all-MiniLM-L6-v2-LICENSE.txt"
             cp web/assets/fonts/*-LICENSE.txt "build/$name/third-party-licenses/"

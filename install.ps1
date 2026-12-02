@@ -97,6 +97,12 @@ try {
   Get-ChildItem "$dest\leftoffw.old-*.exe" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
   if (Test-Path "$dest\leftoffw.exe") { Move-Item "$dest\leftoffw.exe" ("$dest\leftoffw.old-" + [guid]::NewGuid() + ".exe") }
   Copy-Item "$tmp\$name\leftoffw.exe" "$dest\leftoffw.exe"
+  # leftoff-index.exe reads code into leftoff's code map (versions that have it).
+  if (Test-Path "$tmp\$name\leftoff-index.exe") {
+    Get-ChildItem "$dest\leftoff-index.old-*.exe" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+    if (Test-Path "$dest\leftoff-index.exe") { Move-Item "$dest\leftoff-index.exe" ("$dest\leftoff-index.old-" + [guid]::NewGuid() + ".exe") }
+    Copy-Item "$tmp\$name\leftoff-index.exe" "$dest\leftoff-index.exe"
+  }
 
   $userPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
   if (-not ($userPath -split ';' | Where-Object { $_ -eq $dest })) {

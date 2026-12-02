@@ -16,7 +16,7 @@ func TestRemoveProgramAfterExit(t *testing.T) {
 	own, shared := filepath.Join(t.TempDir(), "leftoff"), t.TempDir()
 	for _, d := range []string{own, shared} {
 		os.MkdirAll(d, 0o755)
-		for _, n := range []string{"leftoff.exe", windowlessName, "leftoff.old-1.exe", "leftoffw.old-2.exe"} {
+		for _, n := range []string{"leftoff.exe", windowlessName, "leftoff.old-1.exe", "leftoffw.old-2.exe", "leftoff-index.exe", "leftoff-index.old-3.exe"} {
 			os.WriteFile(filepath.Join(d, n), []byte("x"), 0o755)
 		}
 	}

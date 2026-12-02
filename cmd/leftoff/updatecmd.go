@@ -82,7 +82,7 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 	} else {
 		fmt.Println(label + "…")
 	}
-	got, err := update.Download(ctx, latest, runtime.GOOS, runtime.GOARCH, tmp, names, progress)
+	got, err := update.Download(ctx, latest, runtime.GOOS, runtime.GOARCH, tmp, names, []string{indexerName(runtime.GOOS)}, progress)
 	if progress != nil {
 		bar.finish()
 	}
@@ -95,7 +95,11 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 		return fmt.Errorf("the downloaded leftoff didn't start (%v %q); nothing was changed", err, strings.TrimSpace(string(out)))
 	}
 
-	if err := swapPrograms(home, got, names); err != nil {
+	swap := names
+	if _, ok := got[indexerName(runtime.GOOS)]; ok { // the code map's reader, from versions that have it
+		swap = append(append([]string{}, names...), indexerName(runtime.GOOS))
+	}
+	if err := swapPrograms(home, got, swap); err != nil {
 		return err
 	}
 	fmt.Printf("leftoff %s is installed in %s.\n", latest, home)
@@ -190,4 +194,13 @@ func swapPrograms(home string, staged map[string]string, names []string) error {
 		done = append(done, swapped{dest, aside})
 	}
 	return nil
+}
+
+// indexerName is the file name of leftoff-index, which reads code into the
+// code map; it sits next to leftoff (internal/codemap/run).
+func indexerName(goos string) string {
+	if goos == "windows" {
+		return "leftoff-index.exe"
+	}
+	return "leftoff-index"
 }

@@ -335,11 +335,19 @@ func (ins *installer) settle() (string, bool, error) {
 			return "", false, fmt.Errorf("copying %s to %s: %w", windowlessName, dir, err)
 		}
 	}
+	if x := filepath.Join(here, indexerName(ins.goos)); fileExists(x) { // the code map's reader
+		if ins.goos == "windows" {
+			moveAsideRunning(dir, indexerName(ins.goos))
+		}
+		if err := copyFile(x, filepath.Join(dir, indexerName(ins.goos)), 0o755); err != nil {
+			return "", false, fmt.Errorf("copying %s to %s: %w", indexerName(ins.goos), dir, err)
+		}
+	}
 	fmt.Fprintf(ins.out, "\nCopied leftoff to %s, so it stays when you delete the download.\n", dir)
 	return dest, true, nil // the copy started from there puts it on the PATH
 }
 
-// moveAsideRunning renames dir/name (leftoff.exe or leftoffw.exe) out of
+// moveAsideRunning renames dir/name (leftoff.exe, leftoffw.exe, leftoff-index.exe) out of
 // the way: a running program can't be replaced on Windows, but it can be
 // renamed. Copies left by earlier runs are removed when no longer in use.
 func moveAsideRunning(dir, name string) {
@@ -357,7 +365,7 @@ func moveAsideRunning(dir, name string) {
 // that the helper that ran from them has stopped. A copy still in use
 // stays until a later install.
 func removeOldCopies(dir string) {
-	for _, name := range []string{"leftoff.exe", windowlessName} {
+	for _, name := range []string{"leftoff.exe", windowlessName, indexerName("windows")} {
 		old, _ := filepath.Glob(filepath.Join(dir, strings.TrimSuffix(name, ".exe")+".old-*.exe"))
 		for _, f := range old {
 			os.Remove(f)

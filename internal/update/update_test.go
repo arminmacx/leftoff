@@ -77,7 +77,7 @@ func release(t *testing.T, windows bool) (archive []byte, name string) {
 	}
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for _, f := range []string{"leftoff_linux_amd64/leftoff", "leftoff_linux_amd64/third-party-licenses/leftoff"} {
+	for _, f := range []string{"leftoff_linux_amd64/leftoff", "leftoff_linux_amd64/leftoff-index", "leftoff_linux_amd64/third-party-licenses/leftoff"} {
 		body := []byte("program " + f)
 		tw.WriteHeader(&tar.Header{Name: f, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
 		tw.Write(body)
@@ -109,7 +109,7 @@ func TestDownloadChecksAndUnpacks(t *testing.T) {
 		}
 		dir := t.TempDir()
 		var done, total int64
-		got, err := Download(context.Background(), "0.21.0", goos, "amd64", dir, names, func(d, t int64) { done, total = d, t })
+		got, err := Download(context.Background(), "0.21.0", goos, "amd64", dir, names, []string{"leftoff-index"}, func(d, t int64) { done, total = d, t })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,9 +122,14 @@ func TestDownloadChecksAndUnpacks(t *testing.T) {
 				t.Fatalf("%s holds %q (only the top-level program counts)", n, data)
 			}
 		}
+		// An optional program is unpacked when the archive has it (here the
+		// Linux one), and its absence isn't an error.
+		if _, has := got["leftoff-index"]; has == windows {
+			t.Fatalf("leftoff-index unpacked: %v (windows archive: %v)", has, windows)
+		}
 		// A changed archive is refused.
 		sums = strings.Repeat("0", 64) + "  " + name + "\n"
-		if _, err := Download(context.Background(), "0.21.0", goos, "amd64", t.TempDir(), names, nil); err == nil || !strings.Contains(err.Error(), "checksum") {
+		if _, err := Download(context.Background(), "0.21.0", goos, "amd64", t.TempDir(), names, nil, nil); err == nil || !strings.Contains(err.Error(), "checksum") {
 			t.Fatalf("tampered download: %v", err)
 		}
 		srv.Close()

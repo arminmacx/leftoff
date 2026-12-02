@@ -1,8 +1,7 @@
 // Command leftoff-index reads a project's code into leftoff's code map.
 // leftoff's helper starts it when there is something to read and it exits
-// when done; it links the language parsers, so leftoff itself doesn't.
-// The grammars are in the parsers folder next to it (SPEC.md, code map
-// design).
+// when done; it holds the language parsers and their grammars, so leftoff
+// itself doesn't (SPEC.md, code map design).
 package main
 
 import (
@@ -32,9 +31,6 @@ const MemoryLimit = 256 << 20
 
 // LockWait is how long a run waits for another to finish writing.
 const LockWait = 2 * time.Minute
-
-// blobDirVar is where the parser library looks for grammar files.
-const blobDirVar = "GOTREESITTER_GRAMMAR_BLOB_DIR"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -75,16 +71,6 @@ func run(args []string) error {
 			return err
 		}
 		*dataDir = d
-	}
-	if os.Getenv(blobDirVar) == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		if exe, err = filepath.EvalSymlinks(exe); err != nil {
-			return err
-		}
-		os.Setenv(blobDirVar, filepath.Join(filepath.Dir(exe), "parsers"))
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(MemoryLimit)

@@ -163,6 +163,12 @@ func uninstallCommand(dir string, args []string) error {
 			return fmt.Errorf("removing %s: %w", exe, err)
 		}
 		fmt.Println("Removed", exe)
+		if x := filepath.Join(filepath.Dir(exe), indexerName(runtime.GOOS)); fileExists(x) {
+			if err := os.Remove(x); err != nil {
+				return fmt.Errorf("removing %s: %w", x, err)
+			}
+			fmt.Println("Removed", x)
+		}
 		if home, err := os.UserHomeDir(); err == nil {
 			for _, f := range removeFromProfiles(home) {
 				fmt.Println("Removed leftoff's PATH line from", f)
@@ -174,11 +180,11 @@ func uninstallCommand(dir string, args []string) error {
 }
 
 // removeProgramCommand deletes leftoff's programs on Windows (leftoff.exe,
-// leftoffw.exe and copies moved aside by updates) from dir once process
+// leftoffw.exe, leftoff-index.exe and copies moved aside by updates) from dir once process
 // pid has ended, then the folder if nothing else is in it.
 func removeProgramCommand(pid int, dir string) *exec.Cmd {
 	script := fmt.Sprintf(`$ErrorActionPreference = 'SilentlyContinue'; Wait-Process -Id %d -Timeout %d; $d = %s; `+
-		`foreach ($i in 1..%d) { $left = @(Get-ChildItem -LiteralPath $d -File | Where-Object { $_.Name -match '^leftoffw?(\.old-.+)?\.exe$' }); `+
+		`foreach ($i in 1..%d) { $left = @(Get-ChildItem -LiteralPath $d -File | Where-Object { $_.Name -match '^leftoff(w|-index)?(\.old-.+)?\.exe$' }); `+
 		`if ($left.Count -eq 0) { break }; $left | Remove-Item -Force; Start-Sleep -Milliseconds 500 }; `+
 		`if (@(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) { Remove-Item -LiteralPath $d -Force }`,
 		pid, int(programRemoveWait/time.Second), psQuote(dir), programRemoveTries)

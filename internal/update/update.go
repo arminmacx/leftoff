@@ -267,7 +267,8 @@ func ArchiveName(goos, goarch string) string {
 // release's SHA256SUMS, and unpacks the named programs into dir. It
 // returns their paths by name. progress, when not nil, is told how much of
 // the archive has arrived (total is -1 when the server doesn't say).
-func Download(ctx context.Context, version, goos, goarch, dir string, names []string, progress func(done, total int64)) (map[string]string, error) {
+// Programs in optional are unpacked when the archive has them.
+func Download(ctx context.Context, version, goos, goarch, dir string, names, optional []string, progress func(done, total int64)) (map[string]string, error) {
 	_, base := bases()
 	archive := ArchiveName(goos, goarch)
 	ua := "leftoff/" + version
@@ -293,7 +294,7 @@ func Download(ctx context.Context, version, goos, goarch, dir string, names []st
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != want {
 		return nil, errors.New("the download doesn't match the release's checksum; nothing was changed")
 	}
-	return unpack(data, goos == "windows", dir, names)
+	return unpack(data, goos == "windows", dir, names, optional)
 }
 
 func fetch(ctx context.Context, url, ua string, limit int64, progress func(done, total int64)) ([]byte, error) {
@@ -333,9 +334,9 @@ func (c *counter) Read(p []byte) (int, error) {
 
 // unpack writes the archive's files with the given base names (inside its
 // one top folder) into dir.
-func unpack(data []byte, isZip bool, dir string, names []string) (map[string]string, error) {
+func unpack(data []byte, isZip bool, dir string, names, optional []string) (map[string]string, error) {
 	wanted := map[string]bool{}
-	for _, n := range names {
+	for _, n := range append(append([]string{}, names...), optional...) {
 		wanted[n] = true
 	}
 	out := map[string]string{}
