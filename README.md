@@ -265,7 +265,7 @@ The full note goes to the AI. Your screen shows only a short version: under the 
 <details>
 <summary>Codex or Antigravity on Windows records nothing</summary>
 
-leftoff before 0.28.1 wrote hooks that Codex on Windows couldn't run. Antigravity ran them, but with a data folder of your own choosing leftoff got its path with every `\` doubled. Run `leftoff update`, then connect the tool again: `leftoff connect codex` or `leftoff connect antigravity`. Codex then asks you once more to trust leftoff's hooks: open `/hooks` in Codex.
+leftoff before 0.28.1 wrote hooks that Codex on Windows couldn't run. Antigravity ran them, but with a data folder of your own choosing leftoff got its path with every `\` doubled. Run `leftoff update`: it also rewrites leftoff's hooks in every connected tool. Codex then asks you once more to trust them: open `/hooks` in Codex.
 </details>
 
 <details>
