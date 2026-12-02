@@ -55,7 +55,7 @@ name="leftoff_${os}_${arch}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-echo "Downloading leftoff for $os/$arch…"
+echo "Downloading leftoff for ${os}/${arch}…"
 get "$base/$name.tar.gz" "$tmp/$name.tar.gz" || fail "download failed ($base/$name.tar.gz)"
 get "$base/SHA256SUMS" "$tmp/SHA256SUMS" || fail "download failed ($base/SHA256SUMS)"
 want="$(grep " $name.tar.gz\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)"
