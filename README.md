@@ -263,6 +263,12 @@ The full note goes to the AI. Your screen shows only a short version: under the 
 </details>
 
 <details>
+<summary>Codex or Antigravity on Windows records nothing</summary>
+
+leftoff before 0.28.1 wrote hooks that Codex on Windows couldn't run. Antigravity ran them, but with a data folder of your own choosing leftoff got its path with every `\` doubled. Run `leftoff update`, then connect the tool again: `leftoff connect codex` or `leftoff connect antigravity`. Codex then asks you once more to trust leftoff's hooks: open `/hooks` in Codex.
+</details>
+
+<details>
 <summary>I can't open the dashboard</summary>
 
 On this computer the address is http://127.0.0.1:47474, and it only works on the computer itself. leftoff starts with your first AI session after you turn the computer on, and keeps running from then on. Before that first session the address doesn't answer: `leftoff ui` starts leftoff and opens the dashboard. For a server, use `https://` (not `http://`), the server's address and port 47475, and continue past the certificate warning. If the page doesn't load at all, check that the server is running and that its firewall allows port 47475.
