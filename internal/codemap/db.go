@@ -1,0 +1,166 @@
+// Package codemap keeps leftoff's code map: every project's files, the
+// definitions in them (functions, types, ...) with their lines, and the
+// uses between them (calls, imports, inheritance). It lives in its own
+// database file next to the memory database, which it never touches, so
+// it can be deleted and rebuilt at any time (SPEC.md, code map design).
+// leftoff-index writes it; leftoff reads it.
+package codemap
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// FileName is the code map's database file in the data folder.
+const FileName = "codemap.db"
+
+// BusyTimeout is how long a reader or the writer waits for the other.
+const BusyTimeout = 10 * time.Second
+
+// DB is an open code map.
+type DB struct {
+	db *sql.DB
+}
+
+// migrations[i] upgrades the schema from version i to i+1. A newer schema
+// than this build knows means the file came from a newer leftoff: it is a
+// cache, so it is rebuilt rather than refused.
+var migrations = []string{`
+CREATE TABLE projects (
+	id         INTEGER PRIMARY KEY,
+	key        TEXT    NOT NULL UNIQUE, -- the project folder, as the memory spells it
+	root       TEXT    NOT NULL,        -- the folder on this computer
+	head       TEXT    NOT NULL DEFAULT '', -- git commit when last swept
+	state      TEXT    NOT NULL DEFAULT '', -- indexing, ready
+	done       INTEGER NOT NULL DEFAULT 0,
+	total      INTEGER NOT NULL DEFAULT 0,
+	indexed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE files (
+	id         INTEGER PRIMARY KEY,
+	project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	path       TEXT    NOT NULL, -- relative to the project root, with /
+	lang       TEXT    NOT NULL,
+	size       INTEGER NOT NULL,
+	mtime_ns   INTEGER NOT NULL,
+	hash       TEXT    NOT NULL,
+	has_error  INTEGER NOT NULL DEFAULT 0, -- the parser recovered from a syntax error
+	skipped    TEXT    NOT NULL DEFAULT '', -- why it wasn't read (too slow, unreadable)
+	indexed_at INTEGER NOT NULL,
+	UNIQUE (project_id, path)
+);
+CREATE TABLE symbols (
+	id         INTEGER PRIMARY KEY,
+	file_id    INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+	parent_id  INTEGER, -- the enclosing definition
+	kind       TEXT    NOT NULL,
+	name       TEXT    NOT NULL,
+	qname      TEXT    NOT NULL,
+	start_line INTEGER NOT NULL,
+	end_line   INTEGER NOT NULL,
+	signature  TEXT    NOT NULL,
+	doc        TEXT    NOT NULL,
+	body_hash  TEXT    NOT NULL,
+	exported   INTEGER NOT NULL
+);
+CREATE INDEX symbols_by_file ON symbols (file_id);
+CREATE INDEX symbols_by_name ON symbols (name);
+-- A file's uses, kept together in source order (they are always read per
+-- file); which definition a use is in follows from the definitions' lines.
+CREATE TABLE refs (
+	file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+	seq       INTEGER NOT NULL,
+	line      INTEGER NOT NULL,
+	kind      TEXT    NOT NULL,
+	name      TEXT    NOT NULL,
+	qualifier TEXT    NOT NULL,
+	alias     TEXT    NOT NULL,
+	PRIMARY KEY (file_id, seq)
+) WITHOUT ROWID;
+CREATE INDEX refs_by_name ON refs (name);
+-- Which definitions an edit changed, and in which session.
+CREATE TABLE changes (
+	id         INTEGER PRIMARY KEY,
+	project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	path       TEXT    NOT NULL,
+	qname      TEXT    NOT NULL,
+	kind       TEXT    NOT NULL,
+	change     TEXT    NOT NULL, -- added, changed, removed
+	tool       TEXT    NOT NULL,
+	session    TEXT    NOT NULL,
+	at         INTEGER NOT NULL
+);
+CREATE INDEX changes_by_project ON changes (project_id, at DESC);
+`}
+
+// Open opens (or creates) the code map in dataDir.
+func Open(ctx context.Context, dataDir string) (*DB, error) {
+	path := filepath.Join(dataDir, FileName)
+	d, err := open(ctx, path)
+	if errors.Is(err, errNewer) {
+		// From a newer leftoff: a cache, so start over.
+		for _, p := range []string{path, path + "-wal", path + "-shm"} {
+			os.Remove(p)
+		}
+		d, err = open(ctx, path)
+	}
+	return d, err
+}
+
+var errNewer = errors.New("the code map was written by a newer leftoff")
+
+func open(ctx context.Context, path string) (*DB, error) {
+	dsn := path + fmt.Sprintf("?_pragma=busy_timeout(%d)", BusyTimeout.Milliseconds()) +
+		"&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	d := &DB{db: db}
+	if err := d.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		os.Chmod(p, 0o600) // like the memory: only this user reads it
+	}
+	return d, nil
+}
+
+func (d *DB) migrate(ctx context.Context) error {
+	var v int
+	if err := d.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v > len(migrations) {
+		return errNewer
+	}
+	for ; v < len(migrations); v++ {
+		tx, err := d.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, migrations[v]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("code map schema %d: %w", v+1, err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close closes the code map.
+func (d *DB) Close() error { return d.db.Close() }
