@@ -1,0 +1,544 @@
+package codemap
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"time"
+)
+
+// How sure the code map is that a use reaches a definition.
+const (
+	Written   = "written"    // stated in the code: same file, or same Go package
+	WorkedOut = "worked out" // through an import, the enclosing class, or the only definition of that name
+	Unclear   = "unclear"    // one of several definitions with that name; the type isn't known
+)
+
+// Sym is a definition as the code map answers with it.
+type Sym struct {
+	ID                int64
+	FileID            int64
+	Path, Lang        string
+	Kind, Name, Qname string
+	Signature, Doc    string
+	Start, End        int
+	Exported          bool
+}
+
+// Use is one place a definition is used (a caller), or one definition a
+// piece of code uses (a call).
+type Use struct {
+	Path      string
+	Line      int
+	In        string // the definition the use is written in; "" at top level
+	Certainty string
+	Target    *Sym // for a call: the definition it reaches
+}
+
+// ref is a stored use, with its file.
+type ref struct {
+	fileID                  int64
+	path, lang              string
+	line                    int
+	kind, name, qual, alias string
+}
+
+const symCols = `s.id, s.file_id, f.path, f.lang, s.kind, s.name, s.qname, s.signature, s.doc, s.start_line, s.end_line, s.exported`
+
+func scanSyms(rows *sql.Rows) ([]Sym, error) {
+	defer rows.Close()
+	var out []Sym
+	for rows.Next() {
+		var s Sym
+		if err := rows.Scan(&s.ID, &s.FileID, &s.Path, &s.Lang, &s.Kind, &s.Name, &s.Qname, &s.Signature, &s.Doc, &s.Start, &s.End, &s.Exported); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Find looks a name up in the project: exact name or qualified name first,
+// then names containing it (any case). Kinds that hold code come first.
+func (d *DB) Find(ctx context.Context, key, query string, limit int) ([]Sym, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, nil
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND (s.name = ? OR s.qname = ?) ORDER BY f.path, s.start_line LIMIT ?`, key, query, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	exact, err := scanSyms(rows)
+	if err != nil || len(exact) > 0 {
+		return exact, err
+	}
+	rows, err = d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND instr(lower(s.qname), lower(?)) > 0
+		ORDER BY length(s.qname), f.path, s.start_line LIMIT ?`, key, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanSyms(rows)
+}
+
+// Members are the definitions inside s (a class's methods), in order.
+func (d *DB) Members(ctx context.Context, s Sym) ([]Sym, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id
+		WHERE s.parent_id = ? ORDER BY s.start_line`, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	return scanSyms(rows)
+}
+
+// byName lists the project's definitions with this name.
+func (d *DB) byName(ctx context.Context, key, name string) ([]Sym, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND s.name = ?`, key, name)
+	if err != nil {
+		return nil, err
+	}
+	return scanSyms(rows)
+}
+
+// inChunks is how many ids one IN (...) list holds.
+const inChunks = 500
+
+// fileSyms loads files' definitions, by file, in source order.
+func (d *DB) fileSyms(ctx context.Context, ids []int64) (map[int64][]Sym, error) {
+	out := map[int64][]Sym{}
+	err := eachChunk(ids, func(list string, args []any) error {
+		rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id
+			WHERE s.file_id IN (`+list+`) ORDER BY s.file_id, s.start_line`, args...)
+		if err != nil {
+			return err
+		}
+		syms, err := scanSyms(rows)
+		for _, s := range syms {
+			out[s.FileID] = append(out[s.FileID], s)
+		}
+		return err
+	})
+	return out, err
+}
+
+// fileImports loads files' imports, by file.
+func (d *DB) fileImports(ctx context.Context, ids []int64) (map[int64][]ref, error) {
+	out := map[int64][]ref{}
+	err := eachChunk(ids, func(list string, args []any) error {
+		rows, err := d.db.QueryContext(ctx, `SELECT file_id, line, name, qualifier, alias FROM refs
+			WHERE kind = 'import' AND file_id IN (`+list+`)`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r := ref{kind: "import"}
+			if err := rows.Scan(&r.fileID, &r.line, &r.name, &r.qual, &r.alias); err != nil {
+				return err
+			}
+			out[r.fileID] = append(out[r.fileID], r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func eachChunk(ids []int64, f func(list string, args []any) error) error {
+	for len(ids) > 0 {
+		n := min(len(ids), inChunks)
+		args := make([]any, n)
+		for i := range n {
+			args[i] = ids[i]
+		}
+		if err := f(strings.TrimSuffix(strings.Repeat("?,", n), ","), args); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	return nil
+}
+
+// enclosingIn is the innermost of a file's definitions around a line.
+func enclosingIn(syms []Sym, line int) *Sym {
+	var best *Sym
+	for i := range syms {
+		s := &syms[i]
+		if s.Start <= line && line <= s.End && (best == nil || s.Start > best.Start || s.Start == best.Start && s.End < best.End) {
+			best = s
+		}
+	}
+	return best
+}
+
+// Callers lists where s is used (called, or inherited from), surest first,
+// at most limit, and how many there are in all.
+func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, int, error) {
+	kinds := "'call'"
+	if isTypeKind(s.Kind) {
+		kinds = "'call', 'inherit'" // a class is used by calling (constructing) it or inheriting from it
+	}
+	// Uses by its name, and by a local name an import gave it (from m
+	// import f as g; g()): two lookups, so both use the name index.
+	var cands []ref
+	var fileIDs []int64
+	seenFile := map[int64]bool{}
+	scan := func(rows *sql.Rows, err error) error {
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r ref
+			if err := rows.Scan(&r.fileID, &r.path, &r.lang, &r.line, &r.kind, &r.name, &r.qual, &r.alias); err != nil {
+				return err
+			}
+			cands = append(cands, r)
+			if !seenFile[r.fileID] {
+				seenFile[r.fileID] = true
+				fileIDs = append(fileIDs, r.fileID)
+			}
+		}
+		return rows.Err()
+	}
+	const cols = `SELECT r.file_id, f.path, f.lang, r.line, r.kind, r.name, r.qualifier, r.alias
+		FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id`
+	if err := scan(d.db.QueryContext(ctx, cols+` WHERE r.name = ? AND p.key = ? AND r.kind IN (`+kinds+`)`, s.Name, key)); err != nil {
+		return nil, 0, err
+	}
+	if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs i ON i.file_id = r.file_id AND i.kind = 'import' AND i.name = ?1 AND i.alias <> ''
+		WHERE r.name = i.alias AND r.qualifier = '' AND p.key = ?2 AND r.kind IN (`+kinds+`)`, s.Name, key)); err != nil {
+		return nil, 0, err
+	}
+	same, err := d.byName(ctx, key, s.Name)
+	if err != nil {
+		return nil, 0, err
+	}
+	symsOf, err := d.fileSyms(ctx, fileIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	importsOf, err := d.fileImports(ctx, fileIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	var uses []Use
+	for _, r := range cands {
+		in := enclosingIn(symsOf[r.fileID], r.line)
+		if in != nil && in.ID == s.ID && r.kind == "call" && r.qual == "" && s.Lang == "python" {
+			continue // a Python function's own name inside it: recursion, not a caller to list
+		}
+		c := certainty(s, same, r, importsOf[r.fileID], in)
+		if c == "" {
+			continue // reaches another definition of that name
+		}
+		u := Use{Path: r.path, Line: r.line, Certainty: c}
+		if in != nil {
+			u.In = in.Qname
+		}
+		uses = append(uses, u)
+	}
+	sortUses(uses)
+	total := len(uses)
+	if len(uses) > limit {
+		uses = uses[:limit]
+	}
+	return uses, total, nil
+}
+
+// MaxCandidates is how many possible targets a call through a value of
+// unknown type may list; with more, it is named once with their number.
+const MaxCandidates = 3
+
+// Calls lists what s calls: definitions in the project, surest first; the
+// calls through a value whose type isn't known with too many possible
+// targets ("get (48 possible)"); and the names it calls outside the
+// project (libraries), each once.
+func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, outside []string, err error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT line, kind, name, qualifier, alias FROM refs
+		WHERE file_id = ? AND kind = 'call' AND line BETWEEN ? AND ? ORDER BY seq`, s.FileID, s.Start, s.End)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var refs []ref
+	for rows.Next() {
+		r := ref{fileID: s.FileID, path: s.Path, lang: s.Lang}
+		if err := rows.Scan(&r.line, &r.kind, &r.name, &r.qual, &r.alias); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		refs = append(refs, r)
+	}
+	rows.Close()
+	symsOf, err := d.fileSyms(ctx, []int64{s.FileID})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	importsOf, err := d.fileImports(ctx, []int64{s.FileID})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	imps := importsOf[s.FileID]
+	byName := map[string][]Sym{}
+	seen := map[string]bool{}
+	for _, r := range refs {
+		in := enclosingIn(symsOf[s.FileID], r.line)
+		if r.qual == "" { // a local name an import gave: from m import f as g; g()
+			for _, im := range imps {
+				if im.alias == r.name && im.qual != "" {
+					r.name = im.name
+				}
+			}
+		}
+		targets, ok := byName[r.name]
+		if !ok {
+			if targets, err = d.byName(ctx, key, r.name); err != nil {
+				return nil, nil, nil, err
+			}
+			byName[r.name] = targets
+		}
+		var reached []Use
+		for i := range targets {
+			t := targets[i]
+			if t.ID == s.ID {
+				continue // recursion
+			}
+			if c := certainty(t, targets, r, imps, in); c != "" {
+				reached = append(reached, Use{Path: r.path, Line: r.line, Certainty: c, Target: &t})
+			}
+		}
+		shown := r.name
+		if r.qual != "" && len(r.qual) <= maxShownQualifier {
+			shown = r.qual + "." + r.name
+		}
+		switch {
+		case len(reached) == 0:
+			if !seen["out:"+shown] {
+				seen["out:"+shown] = true
+				outside = append(outside, shown)
+			}
+		case len(reached) > MaxCandidates && reached[0].Certainty == Unclear:
+			if !seen["vague:"+r.name] {
+				seen["vague:"+r.name] = true
+				vague = append(vague, fmt.Sprintf("%s (%d possible)", shown, len(reached)))
+			}
+		default:
+			for _, u := range reached {
+				if k := u.Target.Qname + "@" + u.Target.Path; !seen[k] {
+					seen[k] = true
+					uses = append(uses, u)
+				}
+			}
+		}
+	}
+	sortUses(uses)
+	return uses, vague, outside, nil
+}
+
+// maxShownQualifier: a longer one (a chain of calls) isn't worth showing.
+const maxShownQualifier = 30
+
+// certainty says how sure it is that use r (in a file with imports imps,
+// inside definition in) reaches s, one of the project's definitions named
+// alike (same); "" means it reaches something else. A use reached through
+// an imported name is decided by that import alone.
+func certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) string {
+	sameFile := r.fileID == s.FileID
+	seg, rest, _ := strings.Cut(r.qual, ".")
+	switch s.Lang {
+	case "go":
+		if r.qual == "" {
+			if s.Kind == "method" || path.Dir(r.path) != path.Dir(s.Path) {
+				return "" // a bare name is a function of the caller's own package
+			}
+			return Written
+		}
+		for _, im := range imps {
+			local := im.alias
+			if local == "" {
+				local = path.Base(im.name)
+			}
+			if local != seg {
+				continue
+			}
+			reaches := goImportReaches(im.name, path.Dir(s.Path))
+			switch {
+			case !reaches:
+				return "" // another package's
+			case rest == "" && s.Kind != "method":
+				return WorkedOut // pkg.Func
+			case rest == "":
+				return ""
+			}
+			return unique(s, same) // pkg.Value.Method: the value's type isn't known
+		}
+		if s.Kind != "method" {
+			return "" // only a method is reached through a value
+		}
+	case "python":
+		mod := pyModule(s.Path)
+		if r.qual == "" {
+			if sameFile && !isMethodKind(s.Kind) {
+				return Written
+			}
+			for _, im := range imps {
+				if im.qual != "" && (im.alias == r.name || im.name == r.name) {
+					if pyImportReaches(im.qual, r.path, mod) {
+						return WorkedOut // from mod import f; f()
+					}
+					return ""
+				}
+			}
+			if r.kind == "inherit" && !sameFile {
+				break // a base class named alike, maybe from a star import
+			}
+			return ""
+		}
+		if (seg == "self" || seg == "cls") && rest == "" && in != nil && isMethodKind(s.Kind) {
+			if sameFile && strings.HasPrefix(in.Qname, strings.TrimSuffix(s.Qname, s.Name)) {
+				return WorkedOut // a method of the class the caller is in
+			}
+		}
+		for _, im := range imps {
+			if im.qual != "" { // from pkg import x [as y]: binds y, or x
+				local := im.alias
+				if local == "" {
+					local = im.name
+				}
+				if local != seg {
+					continue
+				}
+				after := strings.TrimPrefix(r.qual, seg)
+				if pyImportReaches(im.qual+"."+im.name+after, r.path, mod) {
+					return WorkedOut // x is a module: x.f()
+				}
+				if after == "" && pyImportReaches(im.qual, r.path, mod) && s.Qname == im.name+"."+s.Name {
+					return WorkedOut // x is a class: x.method()
+				}
+				return ""
+			}
+			// import a.b [as m]: binds m, or a
+			if im.alias != "" && im.alias == seg {
+				if pyImportReaches(im.name+strings.TrimPrefix(r.qual, seg), r.path, mod) {
+					return WorkedOut
+				}
+				return ""
+			}
+			if im.alias == "" && strings.SplitN(im.name, ".", 2)[0] == seg {
+				if pyImportReaches(r.qual, r.path, mod) {
+					return WorkedOut
+				}
+				return ""
+			}
+		}
+		if r.kind == "call" && !isMethodKind(s.Kind) {
+			return "" // only a method is reached through a value
+		}
+	}
+	return unique(s, same)
+}
+
+// unique: reached through a value of unknown type, a definition is never
+// sure, even as the project's only one with that name: the value may be a
+// library's (update.Run() on an exec.Cmd isn't the project's only Run).
+func unique(Sym, []Sym) string { return Unclear }
+
+// isTypeKind reports whether a definition of this kind holds methods.
+func isTypeKind(kind string) bool {
+	switch kind {
+	case "class", "struct", "interface", "trait", "enum":
+		return true
+	}
+	return false
+}
+
+func isMethodKind(kind string) bool { return kind == "method" }
+
+// goImportReaches reports whether a Go import path names the package in
+// folder dir (relative to the project root): the path ends with it.
+func goImportReaches(importPath, dir string) bool {
+	return dir != "." && (importPath == dir || strings.HasSuffix(importPath, "/"+dir))
+}
+
+// pyModule is a Python file's module: pkg/sub/mod.py is pkg.sub.mod,
+// pkg/__init__.py is pkg.
+func pyModule(p string) string {
+	p = strings.TrimSuffix(strings.TrimSuffix(p, ".pyi"), ".py")
+	p = strings.TrimSuffix(p, "/__init__")
+	return strings.ReplaceAll(p, "/", ".")
+}
+
+// pyImportReaches reports whether module name imported (as written, maybe
+// relative: .models) in file from names module mod. Modules may sit under
+// a source folder (src/pkg/mod is imported as pkg.mod), so the end counts.
+func pyImportReaches(imported, from, mod string) bool {
+	if strings.HasPrefix(imported, ".") {
+		dots := len(imported) - len(strings.TrimLeft(imported, "."))
+		base := pyModule(from)
+		if !strings.HasSuffix(from, "__init__.py") {
+			base = parentModule(base)
+		}
+		for i := 1; i < dots; i++ {
+			base = parentModule(base)
+		}
+		rest := strings.TrimLeft(imported, ".")
+		switch {
+		case base == "":
+			imported = rest
+		case rest == "":
+			imported = base
+		default:
+			imported = base + "." + rest
+		}
+	}
+	return imported != "" && (mod == imported || strings.HasSuffix(mod, "."+imported))
+}
+
+func parentModule(m string) string {
+	if i := strings.LastIndex(m, "."); i >= 0 {
+		return m[:i]
+	}
+	return ""
+}
+
+// sortUses puts the surest first, then by file and line.
+func sortUses(uses []Use) {
+	rank := map[string]int{Written: 0, WorkedOut: 1, Unclear: 2}
+	sort.SliceStable(uses, func(i, j int) bool {
+		a, b := uses[i], uses[j]
+		if rank[a.Certainty] != rank[b.Certainty] {
+			return rank[a.Certainty] < rank[b.Certainty]
+		}
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		return a.Line < b.Line
+	})
+}
+
+// ChangesOf lists the recorded changes to one definition, newest first.
+func (d *DB) ChangesOf(ctx context.Context, key, path, qname string, limit int) ([]Change, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT c.path, c.qname, c.kind, c.change, c.tool, c.session, c.at
+		FROM changes c JOIN projects p ON p.id = c.project_id
+		WHERE p.key = ? AND c.path = ? AND c.qname = ? ORDER BY c.at DESC, c.id DESC LIMIT ?`, key, path, qname, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Change
+	for rows.Next() {
+		var c Change
+		var at int64
+		if err := rows.Scan(&c.Path, &c.Qname, &c.Kind, &c.Change, &c.Tool, &c.Session, &at); err != nil {
+			return nil, err
+		}
+		c.At = time.UnixMilli(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
