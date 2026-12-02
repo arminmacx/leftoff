@@ -65,7 +65,13 @@ type Ingester struct {
 	serverPriv []string
 	settingsAt time.Time
 	settingsOK bool // the last read of the server's settings worked (logged once)
+
+	note func([]event.Event) // told each batch's events (the code map's runner); must not wait
 }
+
+// Notify has f told about the events of each batch as it is taken in (a
+// batch that is retried is told again).
+func (in *Ingester) Notify(f func([]event.Event)) { in.note = f }
 
 // New returns an ingester. keepDone is how long ingested batches are kept
 // for replay; it must cover the oldest snapshot kept.
@@ -232,6 +238,9 @@ func (in *Ingester) drainLocked(ctx context.Context, forRead bool) error {
 			kept = append(kept, e)
 		}
 		evs = kept
+		if in.note != nil {
+			in.note(evs)
+		}
 		if in.remote != nil {
 			if done, err := in.send(ctx, b, evs, skipped); !done {
 				return err

@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// ErrPrivate: the user chose not to record this folder, so its code isn't
+// read either.
+var ErrPrivate = errors.New("this folder is private in leftoff's settings")
+
 // Status is how far the code map of a project is.
 type Status struct {
 	State          string // "" (never read), indexing, ready

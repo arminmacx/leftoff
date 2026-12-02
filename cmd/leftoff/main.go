@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/arminmacx/leftoff/internal/api"
+	codemaprun "github.com/arminmacx/leftoff/internal/codemap/run"
 	"github.com/arminmacx/leftoff/internal/helper"
 	"github.com/arminmacx/leftoff/internal/ingest"
 	"github.com/arminmacx/leftoff/internal/meaning"
@@ -253,8 +254,11 @@ func serve(dir string, explicitDir bool, args []string, logger *slog.Logger) err
 			logger.Error("spool startup", "err", err)
 		}
 		drain = ingester.Drain
-		workers.Add(1)
+		codeMap := codemaprun.NewRunner(dir, logger) // the code map is read on this computer
+		ingester.Notify(codeMap.Note)
+		workers.Add(2)
 		go func() { defer workers.Done(); ingester.Run(ctx) }()
+		go func() { defer workers.Done(); codeMap.Run(ctx) }()
 	}
 	var tlsConfig *tls.Config
 	var fingerprint string

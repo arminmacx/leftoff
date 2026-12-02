@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 
 	"github.com/arminmacx/leftoff/internal/api"
+	codemaprun "github.com/arminmacx/leftoff/internal/codemap/run"
 	"github.com/arminmacx/leftoff/internal/helper"
 	"github.com/arminmacx/leftoff/internal/ingest"
 	"github.com/arminmacx/leftoff/internal/remote"
@@ -57,9 +58,12 @@ func serveDevice(ctx context.Context, stop context.CancelFunc, dir, addr string,
 	if err := ingester.Startup(ctx); err != nil {
 		logger.Error("spool startup", "err", err)
 	}
+	codeMap := codemaprun.NewRunner(dir, logger) // code stays on this computer: its map too
+	ingester.Notify(codeMap.Note)
 	var workers sync.WaitGroup
-	workers.Add(1)
+	workers.Add(2)
 	go func() { defer workers.Done(); ingester.Run(ctx) }()
+	go func() { defer workers.Done(); codeMap.Run(ctx) }()
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -41,7 +40,7 @@ var skipDirs = map[string]bool{
 }
 
 // ErrPrivate: the user chose not to record this folder.
-var ErrPrivate = errors.New("this folder is private in leftoff's settings")
+var ErrPrivate = codemap.ErrPrivate
 
 // Options say what to read.
 type Options struct {
