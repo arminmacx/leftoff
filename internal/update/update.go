@@ -81,10 +81,11 @@ func save(dataDir string, s State) error {
 func (s State) Due(now time.Time) bool { return now.Sub(s.CheckedAt) >= CheckEvery }
 
 // Newer reports whether release version a is newer than b ("0.21.0" >
-// "0.20.0"). Versions that aren't x.y.z (a development build) never are.
+// "0.20.0"). Versions that aren't x.y.z or x.y.z-beta.N (a development
+// build) never are. A beta comes before its release.
 func Newer(a, b string) bool {
-	pa, okA := Parse(a)
-	pb, okB := Parse(b)
+	pa, ba, okA := parse(a)
+	pb, bb, okB := parse(b)
 	if !okA || !okB {
 		return false
 	}
@@ -93,24 +94,51 @@ func Newer(a, b string) bool {
 			return pa[i] > pb[i]
 		}
 	}
-	return false
+	if ba == 0 || bb == 0 { // the release itself is newer than any of its betas
+		return ba == 0 && bb != 0
+	}
+	return ba > bb
 }
 
-// Parse reads an x.y.z release version.
+// betaMark starts a test version's suffix: 0.29.0-beta.3 is the third test
+// build before 0.29.0. Betas are GitHub pre-releases, which the newest-release
+// lookup leaves out, so only someone already running a beta is offered one.
+const betaMark = "-beta."
+
+// Parse reads an x.y.z release version, or an x.y.z-beta.N test version.
 func Parse(v string) ([3]int, bool) {
-	var out [3]int
-	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	core, _, ok := parse(v)
+	return core, ok
+}
+
+// IsBeta reports whether v is a test version.
+func IsBeta(v string) bool {
+	_, beta, ok := parse(v)
+	return ok && beta > 0
+}
+
+// parse also returns the beta number, 0 for a release.
+func parse(v string) (core [3]int, beta int, ok bool) {
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.Index(v, betaMark); i >= 0 {
+		n, err := strconv.Atoi(v[i+len(betaMark):])
+		if err != nil || n < 1 {
+			return core, 0, false
+		}
+		v, beta = v[:i], n
+	}
+	parts := strings.Split(v, ".")
 	if len(parts) != 3 {
-		return out, false
+		return core, 0, false
 	}
 	for i, p := range parts {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 0 {
-			return out, false
+			return core, 0, false
 		}
-		out[i] = n
+		core[i] = n
 	}
-	return out, true
+	return core, beta, true
 }
 
 func bases() (api, download string) {
@@ -141,9 +169,13 @@ func get(ctx context.Context, url, userAgent string) (*http.Response, error) {
 	return resp, nil
 }
 
-// Latest asks GitHub for the newest release's version.
+// Latest asks GitHub for the newest release's version. Someone running a
+// beta is also offered newer betas.
 func Latest(ctx context.Context, current string) (string, error) {
 	api, _ := bases()
+	if IsBeta(current) {
+		return newestWithBetas(ctx, api, current)
+	}
 	resp, err := get(ctx, api+"/releases/latest", "leftoff/"+current)
 	if err != nil {
 		return "", err
@@ -160,6 +192,37 @@ func Latest(ctx context.Context, current string) (string, error) {
 		return "", fmt.Errorf("unexpected release name %q", r.Tag)
 	}
 	return v, nil
+}
+
+// releasesListed is how many of the most recent releases a beta looks at.
+const releasesListed = 30
+
+// newestWithBetas is the newest of the recent releases, betas included
+// (GitHub lists them newest first; drafts aren't shown to others).
+func newestWithBetas(ctx context.Context, api, current string) (string, error) {
+	resp, err := get(ctx, api+"/releases?per_page="+strconv.Itoa(releasesListed), "leftoff/"+current)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var rs []struct {
+		Tag   string `json:"tag_name"`
+		Draft bool   `json:"draft"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxMetadataBytes)).Decode(&rs); err != nil {
+		return "", err
+	}
+	best := ""
+	for _, r := range rs {
+		v := strings.TrimPrefix(r.Tag, "v")
+		if _, ok := Parse(v); ok && !r.Draft && (best == "" || Newer(v, best)) {
+			best = v
+		}
+	}
+	if best == "" {
+		return "", errors.New("GitHub lists no leftoff release")
+	}
+	return best, nil
 }
 
 // Check asks for the newest release when a check is due and records it.

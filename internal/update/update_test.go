@@ -22,7 +22,10 @@ func TestNewer(t *testing.T) {
 		a, b string
 		want bool
 	}{{"0.21.0", "0.20.0", true}, {"0.20.0", "0.20.0", false}, {"0.19.9", "0.20.0", false}, {"1.0.0", "0.99.99", true},
-		{"0.10.0", "0.9.0", true}, {"v0.21.0", "0.20.0", true}, {"0.21.0", "dev", false}, {"", "0.20.0", false}} {
+		{"0.10.0", "0.9.0", true}, {"v0.21.0", "0.20.0", true}, {"0.21.0", "dev", false}, {"", "0.20.0", false},
+		{"0.29.0-beta.2", "0.29.0-beta.1", true}, {"0.29.0-beta.10", "0.29.0-beta.9", true}, {"0.29.0", "0.29.0-beta.3", true},
+		{"0.29.0-beta.3", "0.29.0", false}, {"0.29.0-beta.1", "0.28.3", true}, {"0.28.4", "0.29.0-beta.1", false},
+		{"0.29.0-beta.0", "0.28.0", false}, {"0.29.0-rc.1", "0.28.0", false}, {"0.29.0-beta.", "0.28.0", false}} {
 		if got := Newer(c.a, c.b); got != c.want {
 			t.Errorf("Newer(%q, %q) = %v", c.a, c.b, got)
 		}
@@ -134,5 +137,27 @@ func TestHiddenReleases(t *testing.T) {
 	t.Setenv(EnvBase, srv.URL)
 	if _, err := Latest(context.Background(), "0.21.0"); !errors.Is(err, ErrNoReleases) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A beta is offered newer betas and releases; a release only releases
+// (GitHub's newest-release answer leaves pre-releases out).
+func TestBetaSeesBetas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/releases":
+			w.Write([]byte(`[{"tag_name":"v0.29.0-beta.3","draft":true},{"tag_name":"v0.29.0-beta.2"},{"tag_name":"v0.28.4"},{"tag_name":"v0.29.0-beta.1"},{"tag_name":"nightly"}]`))
+		case "/api/releases/latest":
+			w.Write([]byte(`{"tag_name":"v0.28.4"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv(EnvBase, srv.URL)
+	for current, want := range map[string]string{"0.29.0-beta.1": "0.29.0-beta.2", "0.28.3": "0.28.4"} {
+		if got, err := Latest(context.Background(), current); err != nil || got != want {
+			t.Errorf("Latest(%s) = %q, %v; want %q", current, got, err, want)
+		}
 	}
 }

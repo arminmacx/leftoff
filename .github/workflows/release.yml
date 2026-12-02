@@ -74,6 +74,10 @@ jobs:
             echo "## Install or update"
             echo
             echo "Download the file for your system below, unpack it, and run \`leftoff install\` (on Windows: \`.\\leftoff.exe install\`). It updates an existing setup in place."
+            case "$GITHUB_REF_NAME" in *-*)
+              echo
+              echo "This is a test version. To install it, set \`LEFTOFF_VERSION=$GITHUB_REF_NAME\` before the one-line installer in the README; the one-line installer without it goes back to the newest release. Your memory works with both."
+            esac
             [ -n "$prev" ] && { echo; echo "All changes: https://github.com/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_REF_NAME"; }
           } > notes.md
           cat notes.md
@@ -81,4 +85,9 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "leftoff ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        # A test version (v1.2.3-beta.1) is a pre-release: GitHub's newest
+        # release, which updates and installers use, never points at it.
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "leftoff ${GITHUB_REF_NAME#v}" --notes-file notes.md $pre
