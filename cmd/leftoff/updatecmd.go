@@ -14,6 +14,7 @@ import (
 
 	"github.com/arminmacx/leftoff/internal/helper"
 	"github.com/arminmacx/leftoff/internal/update"
+	"golang.org/x/term"
 )
 
 // updateTimeout bounds the whole download.
@@ -70,8 +71,20 @@ func updateCommand(dir string, explicitDir bool, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	fmt.Printf("Downloading leftoff %s…\n", latest)
-	got, err := update.Download(ctx, latest, runtime.GOOS, runtime.GOARCH, tmp, names)
+	label := fmt.Sprintf("Downloading leftoff %s", latest)
+	var progress func(done, total int64)
+	bar := &progressBar{out: os.Stdout, label: label}
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		bar.cols, _, _ = term.GetSize(int(os.Stdout.Fd()))
+		bar.start()
+		progress = bar.update
+	} else {
+		fmt.Println(label + "…")
+	}
+	got, err := update.Download(ctx, latest, runtime.GOOS, runtime.GOARCH, tmp, names, progress)
+	if progress != nil {
+		bar.finish()
+	}
 	if err != nil {
 		return err
 	}

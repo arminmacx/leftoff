@@ -36,10 +36,17 @@ case "$(uname -m)" in
   *) fail "no build for this processor ($(uname -m)) yet" ;;
 esac
 
+# get_big shows a progress bar while someone watches a terminal.
+watched=
+if [ "$plugin" != 1 ] && [ -t 2 ]; then watched=1; fi
 if command -v curl >/dev/null 2>&1; then
   get() { curl -fsSL "$1" -o "$2"; }
+  if [ -n "$watched" ]; then get_big() { curl -fL --progress-bar "$1" -o "$2"; }; else get_big() { get "$1" "$2"; }; fi
 elif command -v wget >/dev/null 2>&1; then
   get() { wget -q "$1" -O "$2"; }
+  if [ -n "$watched" ] && wget --help 2>&1 | grep -q -- --show-progress; then
+    get_big() { wget -q --show-progress "$1" -O "$2"; }
+  else get_big() { get "$1" "$2"; }; fi
 else
   fail "needs curl or wget"
 fi
@@ -56,7 +63,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading leftoff for ${os}/${arch}…"
-get "$base/$name.tar.gz" "$tmp/$name.tar.gz" || fail "download failed ($base/$name.tar.gz)"
+get_big "$base/$name.tar.gz" "$tmp/$name.tar.gz" || fail "download failed ($base/$name.tar.gz)"
 get "$base/SHA256SUMS" "$tmp/SHA256SUMS" || fail "download failed ($base/SHA256SUMS)"
 want="$(grep " $name.tar.gz\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)"
 [ -n "$want" ] || fail "the checksum file doesn't list $name.tar.gz"

@@ -202,12 +202,13 @@ func ArchiveName(goos, goarch string) string {
 
 // Download fetches version's archive for goos/goarch, checks it against the
 // release's SHA256SUMS, and unpacks the named programs into dir. It
-// returns their paths by name.
-func Download(ctx context.Context, version, goos, goarch, dir string, names []string) (map[string]string, error) {
+// returns their paths by name. progress, when not nil, is told how much of
+// the archive has arrived (total is -1 when the server doesn't say).
+func Download(ctx context.Context, version, goos, goarch, dir string, names []string, progress func(done, total int64)) (map[string]string, error) {
 	_, base := bases()
 	archive := ArchiveName(goos, goarch)
 	ua := "leftoff/" + version
-	sums, err := fetch(ctx, base+"/v"+version+"/SHA256SUMS", ua, MaxMetadataBytes)
+	sums, err := fetch(ctx, base+"/v"+version+"/SHA256SUMS", ua, MaxMetadataBytes, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +223,7 @@ func Download(ctx context.Context, version, goos, goarch, dir string, names []st
 	if want == "" {
 		return nil, fmt.Errorf("%s is not in the release's checksums", archive)
 	}
-	data, err := fetch(ctx, base+"/v"+version+"/"+archive, ua, MaxDownloadBytes)
+	data, err := fetch(ctx, base+"/v"+version+"/"+archive, ua, MaxDownloadBytes, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -232,13 +233,17 @@ func Download(ctx context.Context, version, goos, goarch, dir string, names []st
 	return unpack(data, goos == "windows", dir, names)
 }
 
-func fetch(ctx context.Context, url, ua string, limit int64) ([]byte, error) {
+func fetch(ctx context.Context, url, ua string, limit int64, progress func(done, total int64)) ([]byte, error) {
 	resp, err := get(ctx, url, ua)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var body io.Reader = resp.Body
+	if progress != nil {
+		body = &counter{r: body, total: resp.ContentLength, progress: progress}
+	}
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +251,21 @@ func fetch(ctx context.Context, url, ua string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s is larger than expected", url)
 	}
 	return data, nil
+}
+
+// counter reports how much has been read through it.
+type counter struct {
+	r        io.Reader
+	done     int64
+	total    int64
+	progress func(done, total int64)
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.done += int64(n)
+	c.progress(c.done, c.total)
+	return n, err
 }
 
 // unpack writes the archive's files with the given base names (inside its

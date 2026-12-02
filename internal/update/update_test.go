@@ -105,9 +105,13 @@ func TestDownloadChecksAndUnpacks(t *testing.T) {
 			goos, names = "windows", []string{"leftoff.exe", "leftoffw.exe"}
 		}
 		dir := t.TempDir()
-		got, err := Download(context.Background(), "0.21.0", goos, "amd64", dir, names)
+		var done, total int64
+		got, err := Download(context.Background(), "0.21.0", goos, "amd64", dir, names, func(d, t int64) { done, total = d, t })
 		if err != nil {
 			t.Fatal(err)
+		}
+		if n := int64(len(archive)); done != n || (total != n && total != -1) {
+			t.Fatalf("progress ended at %d of %d; the archive has %d bytes", done, total, n)
 		}
 		for _, n := range names {
 			data, _ := os.ReadFile(got[n])
@@ -117,7 +121,7 @@ func TestDownloadChecksAndUnpacks(t *testing.T) {
 		}
 		// A changed archive is refused.
 		sums = strings.Repeat("0", 64) + "  " + name + "\n"
-		if _, err := Download(context.Background(), "0.21.0", goos, "amd64", t.TempDir(), names); err == nil || !strings.Contains(err.Error(), "checksum") {
+		if _, err := Download(context.Background(), "0.21.0", goos, "amd64", t.TempDir(), names, nil); err == nil || !strings.Contains(err.Error(), "checksum") {
 			t.Fatalf("tampered download: %v", err)
 		}
 		srv.Close()

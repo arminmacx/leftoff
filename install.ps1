@@ -18,13 +18,59 @@ if ($env:LEFTOFF_BASE_URL) { $base = $env:LEFTOFF_BASE_URL }
 elseif ($env:LEFTOFF_VERSION) { $base = "https://github.com/$repo/releases/download/$($env:LEFTOFF_VERSION)" }
 else { $base = "https://github.com/$repo/releases/latest/download" }
 
+# Get-Big downloads with a progress bar while someone watches a terminal.
+# Invoke-WebRequest's own progress display makes Windows PowerShell
+# download many times slower, so it's drawn here instead.
+function Get-Big($url, $file, $label) {
+  if ($plugin -or [Console]::IsOutputRedirected) {
+    Say "$label..."
+    Invoke-WebRequest $url -OutFile $file -UseBasicParsing
+    return
+  }
+  # The same bar as `leftoff update` draws (cmd/leftoff/progress.go).
+  $barCells = 24; $redrawMs = 100; $bufBytes = 64KB
+  $full = [char]0x2588; $empty = [char]0x2591
+  $cols = try { [Console]::WindowWidth } catch { 0 }
+  Write-Host -NoNewline "$label..."
+  try {
+    $req = [Net.WebRequest]::Create($url)
+    if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'leftoff-installer' }
+    $resp = $req.GetResponse()
+    try {
+      $total = $resp.ContentLength
+      $in = $resp.GetResponseStream()
+      $out = [IO.File]::Create($file)
+      try {
+        $buf = New-Object byte[] $bufBytes
+        $done = 0; $shown = [DateTime]::MinValue; $width = 0
+        do {
+          $n = $in.Read($buf, 0, $buf.Length)
+          $out.Write($buf, 0, $n); $done += $n
+          if ($n -eq 0 -or ([DateTime]::Now - $shown).TotalMilliseconds -ge $redrawMs) {
+            $shown = [DateTime]::Now
+            $mb = '{0:0.0}' -f ($done / 1MB)
+            if ($total -gt 0) {
+              $cells = [int][Math]::Floor([Math]::Min($done, $total) * $barCells / $total)
+              $text = ('{0,3}%' -f [int][Math]::Floor($done * 100 / $total)) + "  $mb of " + ('{0:0.0}' -f ($total / 1MB)) + ' MB'
+              $line = "$label  [" + ([string]$full * $cells) + ([string]$empty * ($barCells - $cells)) + '] ' + $text
+              # A line wider than the window wraps, and each redraw would add a row.
+              if ($cols -gt 0 -and $line.Length -ge $cols) { $line = "$label  $text" }
+            } else { $line = "$label  $mb MB" }
+            $width = [Math]::Max($width, $line.Length)
+            Write-Host -NoNewline ("`r" + $line.PadRight($width))
+          }
+        } while ($n -gt 0)
+      } finally { $out.Dispose(); $in.Dispose() }
+    } finally { $resp.Dispose() }
+  } finally { Write-Host '' }
+}
+
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
 $name = "leftoff_windows_$arch"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("leftoff-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-  Say "Downloading leftoff for windows/$arch..."
-  Invoke-WebRequest "$base/$name.zip" -OutFile "$tmp\$name.zip" -UseBasicParsing
+  Get-Big "$base/$name.zip" "$tmp\$name.zip" "Downloading leftoff for windows/$arch"
   Invoke-WebRequest "$base/SHA256SUMS" -OutFile "$tmp\SHA256SUMS" -UseBasicParsing
   $line = Get-Content "$tmp\SHA256SUMS" | Where-Object { $_ -match "\s$([regex]::Escape("$name.zip"))$" } | Select-Object -First 1
   if (-not $line) { throw "the checksum file doesn't list $name.zip" }
