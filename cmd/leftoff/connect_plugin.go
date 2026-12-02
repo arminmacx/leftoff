@@ -32,6 +32,8 @@ const (
 	pluginName      = "leftoff"
 	pluginID        = claudecode.PluginID // pluginName@marketplaceName
 	pluginBlurb     = "Memory for your AI coding sessions: each new session picks up where the last one stopped."
+	pluginAuthor    = "arminmacx/leftoff" // shown as the plugin's developer
+	pluginURL       = "https://github.com/arminmacx/leftoff"
 )
 
 // claudeHook is leftoff's handler for one Claude Code hook event.
@@ -133,12 +135,12 @@ func writePlugin(dir, exe string, dataArgs []string, withMCP bool) (string, erro
 	files := map[string]any{
 		filepath.Join(root, ".claude-plugin", "marketplace.json"): map[string]any{
 			"name":    marketplaceName,
-			"owner":   map[string]any{"name": "leftoff"},
+			"owner":   map[string]any{"name": pluginAuthor, "url": pluginURL},
 			"plugins": []any{map[string]any{"name": pluginName, "source": "./" + pluginName, "description": pluginBlurb}},
 		},
 		filepath.Join(plugin, ".claude-plugin", "plugin.json"): map[string]any{
 			"name": pluginName, "version": version + "+" + hex.EncodeToString(sum[:4]), "description": pluginBlurb,
-			"author": map[string]any{"name": "leftoff"},
+			"author": map[string]any{"name": pluginAuthor, "url": pluginURL},
 		},
 		filepath.Join(plugin, "hooks", "hooks.json"): map[string]any{"hooks": hooks},
 	}
