@@ -1,0 +1,101 @@
+name: Something doesn't work
+description: leftoff didn't install, doesn't remember, shows an error, or does something unexpected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. The questions below are what's needed to find the cause. Please check what you paste for anything private first: leftoff's logs can contain folder names and parts of your prompts.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Paste error messages exactly as shown; a screenshot helps too.
+      placeholder: |
+        I installed leftoff, started a new Claude Code session in my project, and…
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: The steps, if you know them.
+      placeholder: |
+        1. Run `leftoff install`, choose this computer and Claude Code
+        2. Start Claude Code in a project folder
+        3. …
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install leftoff?
+      options:
+        - "A: one line in a terminal (install.sh / install.ps1)"
+        - "B: from inside Claude Code, as a plugin (/plugin)"
+        - "C: downloaded from the releases page, then `leftoff install`"
+        - Built it myself
+        - Not installed yet (the install failed)
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Computer
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: System version
+      placeholder: Windows 11 24H2, macOS 15.4, Ubuntu 24.04…
+  - type: input
+    id: version
+    attributes:
+      label: leftoff version
+      description: Run `leftoff version` in a terminal.
+      placeholder: leftoff 0.28.0
+  - type: dropdown
+    id: memory
+    attributes:
+      label: Where does your memory live?
+      options:
+        - On this computer
+        - On a leftoff server
+        - Don't know
+  - type: input
+    id: server-version
+    attributes:
+      label: Server version (if you use a server)
+      description: Shown at the bottom of the side menu on the server's page, or run `docker exec leftoff-server leftoff version`.
+  - type: checkboxes
+    id: tools
+    attributes:
+      label: Which AI tools is it about?
+      options:
+        - label: Claude Code in a terminal
+        - label: Claude desktop app
+        - label: Codex CLI
+        - label: GitHub Copilot CLI
+        - label: Antigravity CLI
+  - type: input
+    id: tool-version
+    attributes:
+      label: AI tool version
+      description: "For example `claude --version`, `codex --version`, `copilot --version`."
+  - type: textarea
+    id: logs
+    attributes:
+      label: leftoff's logs
+      description: |
+        The last lines of `logs/hook.log` and `logs/leftoff.log` in leftoff's data folder:
+        Windows `%LOCALAPPDATA%\leftoff\logs`, macOS `~/Library/Application Support/leftoff/logs`, Linux `~/.local/share/leftoff/logs`.
+        On a server: `docker logs --tail 100 leftoff-server`.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: An antivirus or firewall, a company network or proxy, a custom data folder, anything unusual about your setup.

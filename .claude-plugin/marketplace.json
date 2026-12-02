@@ -1,17 +1,1 @@
-{
-  "name": "leftoff",
-  "owner": {
-    "name": "leftoff"
-  },
-  "plugins": [
-    {
-      "name": "leftoff",
-      "description": "Memory for your AI coding sessions: each new session picks up where the last one stopped.",
-      "source": {
-        "source": "command",
-        "command": "powershell -NoProfile -Command \"$l = Join-Path $env:LOCALAPPDATA 'Programs\\leftoff\\leftoff.exe'; if (Test-Path $l) { & $l claude-plugin; if ($?) { exit } }; $env:LEFTOFF_PLUGIN = '1'; irm https://github.com/arminmacx/leftoff/raw/main/install.ps1 | iex\" || sh -c \"command -v leftoff >/dev/null && leftoff claude-plugin && exit; test -x ~/.local/bin/leftoff && ~/.local/bin/leftoff claude-plugin && exit; curl -fsSL https://github.com/arminmacx/leftoff/raw/main/install.sh | LEFTOFF_PLUGIN=1 sh\"",
-        "timeout": 300
-      }
-    }
-  ]
-}
+{"name":"leftoff","owner":{"name":"leftoff"},"plugins":[{"name":"leftoff","description":"Memory for your AI coding sessions: each new session picks up where the last one stopped.","source":{"source":"command","command":"cd %SystemRoot% 2>nul && powershell -nop -c \"$l=Join-Path $env:LOCALAPPDATA Programs\\leftoff\\leftoff.exe;if(Test-Path $l){& $l claude-plugin;if($?){exit}};$env:LEFTOFF_PLUGIN=1;irm https://github.com/arminmacx/leftoff/raw/main/install.ps1|iex\" || sh -c \"rm -f nul;command -v leftoff >/dev/null && leftoff claude-plugin && exit;test -x ~/.local/bin/leftoff && ~/.local/bin/leftoff claude-plugin && exit;curl -fsSL https://github.com/arminmacx/leftoff/raw/main/install.sh | LEFTOFF_PLUGIN=1 sh\"","timeout":300}}]}
