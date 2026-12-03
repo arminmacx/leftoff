@@ -166,7 +166,7 @@ func TestSearch(t *testing.T) {
 func TestSearchTestFiles(t *testing.T) {
 	files := map[string]string{}
 	for _, p := range []string{"a_test.go", "x/test_a.py", "x/a_test.py", "tests/a.py", "x/test/a.go", "test_b.py",
-		"a.go", "testing/a.go", "x/contest.py", "Tests/a.py", "x/Test/a.go", "test_x/a.py", "x/A_TEST.go"} {
+		"a.go", "testing/a.go", "x/contest.py", "y/Tests/a.py", "z/Test/a.go", "test_x/a.py", "x/A_TEST.go"} { // own folders for mixed case: Windows and macOS ignore case
 		body := "def f():\n    pass\n"
 		if strings.HasSuffix(p, ".go") {
 			body = "package p\n\nfunc f() {}\n"
