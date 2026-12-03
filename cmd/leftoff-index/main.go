@@ -20,6 +20,7 @@ import (
 
 	"github.com/arminmacx/leftoff/internal/codemap"
 	"github.com/arminmacx/leftoff/internal/codemap/index"
+	codemaprun "github.com/arminmacx/leftoff/internal/codemap/run"
 	"github.com/arminmacx/leftoff/internal/paths"
 )
 
@@ -29,14 +30,23 @@ var version = "dev"
 // says otherwise: big projects measured 150-300 MB without it.
 const MemoryLimit = 256 << 20
 
-// LockWait is how long a run waits for another to finish writing.
-const LockWait = 2 * time.Minute
+// How a run waits for another to finish writing the code map.
+const (
+	LockWait  = 2 * time.Minute
+	LockRetry = 200 * time.Millisecond
+)
+
+// errBusy: -no-wait, and another leftoff-index holds the code map.
+var errBusy = errors.New("another leftoff-index is writing the code map")
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "leftoff-index:", err)
 		if errors.Is(err, index.ErrPrivate) {
-			os.Exit(3)
+			os.Exit(codemaprun.ExitPrivate)
+		}
+		if errors.Is(err, errBusy) {
+			os.Exit(codemaprun.ExitBusy)
 		}
 		os.Exit(1)
 	}
@@ -49,6 +59,7 @@ func run(args []string) error {
 	tool := fs.String("tool", "", "the AI tool whose edit this is")
 	session := fs.String("session", "", "the AI session whose edit this is")
 	workers := fs.Int("workers", 0, "files read at once (default: half the processors)")
+	noWait := fs.Bool("no-wait", false, "exit at once if another leftoff-index is writing the code map")
 	showVersion := fs.Bool("version", false, "print the version")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: leftoff-index -project <folder> [file ...]\n\nWith no files, reads every changed file of the project; with files, only those.")
@@ -82,11 +93,17 @@ func run(args []string) error {
 
 	// One writer at a time: an edit's run waits for a running sweep.
 	lock := flock.New(filepath.Join(*dataDir, codemap.FileName+".lock"))
-	lctx, cancel := context.WithTimeout(ctx, LockWait)
-	ok, err := lock.TryLockContext(lctx, 200*time.Millisecond)
-	cancel()
-	if err != nil || !ok {
-		return fmt.Errorf("another leftoff-index is still writing the code map (%v)", err)
+	if *noWait {
+		if ok, err := lock.TryLock(); err != nil || !ok {
+			return errBusy
+		}
+	} else {
+		lctx, cancel := context.WithTimeout(ctx, LockWait)
+		ok, err := lock.TryLockContext(lctx, LockRetry)
+		cancel()
+		if err != nil || !ok {
+			return fmt.Errorf("another leftoff-index is still writing the code map (%v)", err)
+		}
 	}
 	defer lock.Unlock()
 

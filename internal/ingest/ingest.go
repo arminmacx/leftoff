@@ -66,12 +66,58 @@ type Ingester struct {
 	settingsAt time.Time
 	settingsOK bool // the last read of the server's settings worked (logged once)
 
-	note func([]event.Event) // told each batch's events (the code map's runner); must not wait
+	note  func([]event.Event) // told each batch's events (the code map's runner); must not wait
+	noted map[string]bool     // batches note was told about (guarded by mu)
 }
 
-// Notify has f told about the events of each batch as it is taken in (a
-// batch that is retried is told again).
+// Notify has f told about the events of each batch as it is taken in,
+// once per batch, also while a paired computer's server can't be reached.
 func (in *Ingester) Notify(f func([]event.Event)) { in.note = f }
+
+// tell passes a batch's events to note once. Called with mu held.
+func (in *Ingester) tell(batch string, evs []event.Event) {
+	if in.note == nil || in.noted[batch] {
+		return
+	}
+	if in.noted == nil {
+		in.noted = map[string]bool{}
+	}
+	in.noted[batch] = true
+	in.note(evs)
+}
+
+// noteWaiting tells note about the batches waiting for the server. Called
+// with mu held.
+func (in *Ingester) noteWaiting(ctx context.Context) {
+	if in.note == nil {
+		return
+	}
+	prefs, err := settings.Load(in.dir)
+	if err != nil {
+		return // can't tell which folders are private
+	}
+	in.withServerPrivate(&prefs)
+	batches, err := in.spool.Claim(ctx)
+	if err != nil {
+		return
+	}
+	for _, b := range batches {
+		if in.noted[b.Name] {
+			continue
+		}
+		evs, _, err := b.Read()
+		if err != nil {
+			continue
+		}
+		kept := evs[:0]
+		for _, e := range evs {
+			if !prefs.IsIgnored(e.Project) {
+				kept = append(kept, e)
+			}
+		}
+		in.tell(b.Name, kept)
+	}
+}
 
 // New returns an ingester. keepDone is how long ingested batches are kept
 // for replay; it must cover the oldest snapshot kept.
@@ -206,7 +252,8 @@ func (in *Ingester) drainLocked(ctx context.Context, forRead bool) error {
 		in.log.Error("spool over its size cap; oldest captured events dropped", "batches", dropped)
 	}
 	if in.remote != nil && in.Offline() {
-		return nil // the server was unreachable a moment ago; batches wait in pending
+		in.noteWaiting(ctx) // the code map stays on this computer: it still learns of edits
+		return nil          // the server was unreachable a moment ago; batches wait in pending
 	}
 	prefs, err := settings.Load(in.dir)
 	if err != nil {
@@ -238,9 +285,7 @@ func (in *Ingester) drainLocked(ctx context.Context, forRead bool) error {
 			kept = append(kept, e)
 		}
 		evs = kept
-		if in.note != nil {
-			in.note(evs)
-		}
+		in.tell(b.Name, evs)
 		if in.remote != nil {
 			if done, err := in.send(ctx, b, evs, skipped); !done {
 				return err
@@ -258,6 +303,7 @@ func (in *Ingester) drainLocked(ctx context.Context, forRead bool) error {
 		if err := in.spool.Done(b); err != nil {
 			return err
 		}
+		delete(in.noted, b.Name)
 	}
 	return nil
 }
@@ -291,6 +337,7 @@ func (in *Ingester) send(ctx context.Context, b spool.Batch, evs []event.Event, 
 	if err := in.spool.Done(b); err != nil {
 		return false, err
 	}
+	delete(in.noted, b.Name)
 	return true, nil
 }
 

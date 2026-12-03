@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -139,5 +140,45 @@ func TestReadsNeverWaitForARunningSend(t *testing.T) {
 	}
 	if p, _ := in.Private("/server-private/y"); p {
 		t.Fatal("server folders known before they were read")
+	}
+}
+
+// The code map hears of each batch once, also while the server is down,
+// and never of a private folder's events.
+func TestNotifyWhileServerDown(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeServer{status: http.StatusServiceUnavailable}
+	srv := httptest.NewTLSServer(fake)
+	defer srv.Close()
+	rc, err := remote.New(remote.Config{URL: srv.URL, Fingerprint: tlscert.Fingerprint(srv.Certificate().Raw), DeviceKey: "lo_k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	sp, _ := spool.Open(dir)
+	settings.Save(dir, settings.Settings{Ignored: []string{"/secret"}})
+	in := NewRemote(rc, dir, sp, quiet(), 24*time.Hour)
+	var told []string
+	in.Notify(func(evs []event.Event) {
+		for _, e := range evs {
+			told = append(told, e.Session)
+		}
+	})
+	secret := event.Event{Tool: "claude-code", Session: "s9", Project: "/secret/app", Kind: event.UserPrompt, At: time.Now().UTC(), Text: "private"}
+	sp.Append(ctx, append(turn("s1", "first"), secret)...)
+	in.Drain(ctx) // the send fails: now offline
+	sp.Append(ctx, turn("s2", "while down")...)
+	in.Drain(ctx) // offline: the new batch is told, the first isn't again
+	in.Drain(ctx)
+	got := strings.Join(told, " ")
+	if strings.Contains(got, "s9") || strings.Count(got, "s1") == 0 || strings.Count(got, "s2") == 0 {
+		t.Fatalf("told: %s", got)
+	}
+	once := strings.Join(told, " ")
+	fake.set(http.StatusOK)
+	in.retryAt.Store(0)
+	in.Drain(ctx) // back up: sent, nothing told twice
+	if strings.Join(told, " ") != once {
+		t.Fatalf("told again after recovery: %v", told)
 	}
 }

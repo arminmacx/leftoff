@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/arminmacx/leftoff/internal/codemap"
+	"github.com/arminmacx/leftoff/internal/settings"
 	"github.com/arminmacx/leftoff/internal/store"
 )
 
@@ -21,23 +22,20 @@ func codeCardPart(ctx context.Context, dir, project, tool, session string) strin
 	if _, err := os.Stat(filepath.Join(dir, codemap.FileName)); err != nil {
 		return "" // no code map yet: the hook doesn't create one
 	}
+	if prefs, err := settings.Load(dir); err != nil || prefs.IsIgnored(project) {
+		return ""
+	}
 	db, err := codemap.Open(ctx, dir)
 	if err != nil {
 		return ""
 	}
 	defer db.Close()
 	key := store.NormalizeProject(project)
-	last, mine, err := db.LastSession(ctx, key, tool, session, codeCardNames+1)
+	last, lastAt, mine, err := db.LastSession(ctx, key, tool, session, codeCardNames+1)
 	if err != nil || last == "" {
 		return ""
 	}
-	since := mine[0].At
-	for _, c := range mine {
-		if c.At.Before(since) {
-			since = c.At
-		}
-	}
-	others, err := db.ChangedSince(ctx, key, since, tool, last, codeCardNames+1)
+	others, err := db.ChangedSince(ctx, key, lastAt, tool, last, codeCardNames+1) // after that session's last change
 	if err != nil {
 		return ""
 	}

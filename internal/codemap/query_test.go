@@ -37,7 +37,7 @@ func mapOf(t *testing.T, files map[string]string) (*codemap.DB, string) {
 
 func one(t *testing.T, db *codemap.DB, key, qname, path string) codemap.Sym {
 	t.Helper()
-	syms, err := db.Find(context.Background(), key, qname, 20)
+	syms, err := db.Find(context.Background(), key, qname, "", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +115,16 @@ DB.Close store/store.go (unclear)
 outside: fmt.Println`)
 }
 
+// A package in the repository's top folder is reached through the module path.
+func TestQueriesGoRootPackage(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"go.mod":           "module github.com/x/lib\n\ngo 1.22\n",
+		"parse.go":         "package lib\n\nfunc Parse() {}\n",
+		"cmd/tool/main.go": "package main\n\nimport \"github.com/x/lib\"\n\nfunc main() { lib.Parse() }\n",
+	})
+	same(t, "callers of root Parse", callers(t, db, key, one(t, db, key, "Parse", "parse.go")), "cmd/tool/main.go:5 in main (worked out)")
+}
+
 func TestQueriesPython(t *testing.T) {
 	db, key := mapOf(t, map[string]string{
 		"pkg/__init__.py": "",
@@ -138,7 +148,17 @@ Item.validate pkg/models.py (worked out)
 Base.save pkg/models.py (unclear)
 Item.save pkg/models.py (unclear)
 outside: os.path.join`)
-	if syms, _ := db.Find(context.Background(), key, "valid", 10); len(syms) != 1 || syms[0].Qname != "Item.validate" {
+	if syms, _ := db.Find(context.Background(), key, "valid", "", 10); len(syms) != 1 || syms[0].Qname != "Item.validate" {
 		t.Errorf("a partial name: %v", syms)
+	}
+	// A file narrows the search before any limit: the exact path, or one
+	// it ends; a _ in it is a plain character.
+	for file, want := range map[string]int{"pkg/models.py": 1, "models.py": 1, "views.py": 0, "": 2, "m_dels.py": 0} {
+		if syms, _ := db.Find(context.Background(), key, "save", file, 1); len(syms) != min(want, 1) || want == 2 && len(syms) != 1 {
+			t.Errorf("save in %q: %v", file, syms)
+		}
+	}
+	if syms, _ := db.Find(context.Background(), key, "save", "other.py", 1); len(syms) != 1 || syms[0].Path != "other.py" {
+		t.Errorf("the limit came before the file: %v", syms)
 	}
 }

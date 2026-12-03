@@ -165,6 +165,24 @@ func TestIndexWithoutGit(t *testing.T) {
 	}
 }
 
+// A folder made private after it was read loses its code map.
+func TestIndexMadePrivate(t *testing.T) {
+	data, root := t.TempDir(), t.TempDir()
+	write(t, root, "main.py", "def main():\n    pass\n")
+	if _, err := Run(context.Background(), Options{DataDir: data, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Save(data, settings.Settings{Ignored: []string{root}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), Options{DataDir: data, Root: root}); !errors.Is(err, ErrPrivate) {
+		t.Fatalf("got %v", err)
+	}
+	if s := status(t, data, root); s.State != "" || s.Files != 0 {
+		t.Fatalf("its code map is still there: %+v", s)
+	}
+}
+
 // A private folder is never read.
 func TestIndexPrivate(t *testing.T) {
 	data, root := t.TempDir(), t.TempDir()

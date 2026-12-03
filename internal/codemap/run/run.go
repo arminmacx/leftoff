@@ -35,8 +35,11 @@ const (
 	RefreshLimit = 15 * time.Second // a memory tool waits this long for files to be read
 )
 
-// ExitPrivate is leftoff-index's exit code for a private folder.
-const ExitPrivate = 3
+// leftoff-index's exit codes beyond 0 (done) and 1 (failed).
+const (
+	ExitPrivate = 3 // the folder is private
+	ExitBusy    = 4 // -no-wait, and another leftoff-index is writing
+)
 
 // ErrMissing: leftoff-index isn't installed next to leftoff.
 var ErrMissing = errors.New("leftoff-index isn't installed next to leftoff")
@@ -68,11 +71,28 @@ func Index(ctx context.Context, dataDir, root string, files []string, by codemap
 	if err != nil {
 		return err
 	}
-	return index(ctx, exe, dataDir, root, files, by)
+	return index(ctx, exe, dataDir, root, files, by, false)
 }
 
-func index(ctx context.Context, exe, dataDir, root string, files []string, by codemap.Attribution) error {
+// ErrBusy: another leftoff-index is writing the code map.
+var ErrBusy = errors.New("the code map is being written by another leftoff-index")
+
+// Refresh reads what changed in the project, unless another leftoff-index
+// is writing the code map: then it returns ErrBusy at once (a memory tool
+// mustn't wait for a long first read).
+func Refresh(ctx context.Context, dataDir, root string) error {
+	exe, err := Exe()
+	if err != nil {
+		return err
+	}
+	return index(ctx, exe, dataDir, root, nil, codemap.Attribution{}, true)
+}
+
+func index(ctx context.Context, exe, dataDir, root string, files []string, by codemap.Attribution, noWait bool) error {
 	args := []string{"-data-dir", dataDir, "-project", root}
+	if noWait {
+		args = append(args, "-no-wait")
+	}
 	if by.Tool != "" {
 		args = append(args, "-tool", by.Tool, "-session", by.Session)
 	}
@@ -84,6 +104,9 @@ func index(ctx context.Context, exe, dataDir, root string, files []string, by co
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == ExitPrivate {
 		return codemap.ErrPrivate
+	}
+	if errors.As(err, &exit) && exit.ExitCode() == ExitBusy {
+		return ErrBusy
 	}
 	if err != nil {
 		return fmt.Errorf("leftoff-index: %v: %s", err, strings.TrimSpace(out.String()))
@@ -225,7 +248,7 @@ func (r *Runner) runProject(ctx context.Context, root string, w *work) {
 	}
 	for by, files := range bySession {
 		sort.Strings(files)
-		if err := index(ctx, r.exe, r.dataDir, root, files, by); err != nil && !errors.Is(err, codemap.ErrPrivate) {
+		if err := index(ctx, r.exe, r.dataDir, root, files, by, false); err != nil && !errors.Is(err, codemap.ErrPrivate) {
 			r.log.Warn("code map: reading edited files failed", "project", root, "err", err)
 		}
 	}
@@ -241,7 +264,7 @@ func (r *Runner) runProject(ctx context.Context, root string, w *work) {
 	if recent {
 		return
 	}
-	if err := index(ctx, r.exe, r.dataDir, root, nil, codemap.Attribution{}); err != nil && !errors.Is(err, codemap.ErrPrivate) {
+	if err := index(ctx, r.exe, r.dataDir, root, nil, codemap.Attribution{}, false); err != nil && !errors.Is(err, codemap.ErrPrivate) {
 		r.log.Warn("code map: reading the project failed", "project", root, "err", err)
 	}
 }

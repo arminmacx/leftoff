@@ -41,7 +41,8 @@ CREATE TABLE projects (
 	state      TEXT    NOT NULL DEFAULT '', -- indexing, ready
 	done       INTEGER NOT NULL DEFAULT 0,
 	total      INTEGER NOT NULL DEFAULT 0,
-	indexed_at INTEGER NOT NULL DEFAULT 0
+	indexed_at INTEGER NOT NULL DEFAULT 0,
+	go_module  TEXT    NOT NULL DEFAULT '' -- go.mod's module path at the root: imports of it reach the root package
 );
 CREATE TABLE files (
 	id         INTEGER PRIMARY KEY,

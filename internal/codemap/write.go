@@ -58,6 +58,13 @@ func (d *DB) Project(ctx context.Context, key, root string) (int64, error) {
 	return id, err
 }
 
+// DropProject deletes a project's code map: its files, definitions, uses
+// and changes.
+func (d *DB) DropProject(ctx context.Context, key string) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, key)
+	return err
+}
+
 // Indexed reports whether the project has been read in full before.
 func (d *DB) Indexed(ctx context.Context, projectID int64) (bool, error) {
 	var at int64
@@ -90,10 +97,11 @@ func (d *DB) SetProgress(ctx context.Context, projectID int64, state string, don
 	return err
 }
 
-// Finish marks a full read of the project done, at git commit head.
-func (d *DB) Finish(ctx context.Context, projectID int64, head string, at time.Time) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE projects SET state = 'ready', head = ?, indexed_at = ?, done = total WHERE id = ?`,
-		head, at.UnixMilli(), projectID)
+// Finish marks a full read of the project done, at git commit head, with
+// the Go module path its go.mod names ("" without one).
+func (d *DB) Finish(ctx context.Context, projectID int64, head, goModule string, at time.Time) error {
+	_, err := d.db.ExecContext(ctx, `UPDATE projects SET state = 'ready', head = ?, go_module = ?, indexed_at = ?, done = total WHERE id = ?`,
+		head, goModule, at.UnixMilli(), projectID)
 	return err
 }
 

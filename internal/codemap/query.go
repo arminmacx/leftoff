@@ -3,6 +3,7 @@ package codemap
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -62,14 +63,18 @@ func scanSyms(rows *sql.Rows) ([]Sym, error) {
 }
 
 // Find looks a name up in the project: exact name or qualified name first,
-// then names containing it (any case). Kinds that hold code come first.
-func (d *DB) Find(ctx context.Context, key, query string, limit int) ([]Sym, error) {
+// then names containing it (any case). With file set (relative to the
+// project, with /), only definitions in that file or in a file whose path
+// ends with it count.
+func (d *DB) Find(ctx context.Context, key, query, file string, limit int) ([]Sym, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, nil
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
-		WHERE p.key = ? AND (s.name = ? OR s.qname = ?) ORDER BY f.path, s.start_line LIMIT ?`, key, query, query, limit)
+	const from = ` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ?1 AND (?2 = '' OR f.path = ?2 OR f.path LIKE '%/' || ?5 ESCAPE '\')`
+	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+from+` AND (s.name = ?3 OR s.qname = ?3)
+		ORDER BY f.path, s.start_line LIMIT ?4`, key, file, query, limit, likeEscape(file))
 	if err != nil {
 		return nil, err
 	}
@@ -77,13 +82,17 @@ func (d *DB) Find(ctx context.Context, key, query string, limit int) ([]Sym, err
 	if err != nil || len(exact) > 0 {
 		return exact, err
 	}
-	rows, err = d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
-		WHERE p.key = ? AND instr(lower(s.qname), lower(?)) > 0
-		ORDER BY length(s.qname), f.path, s.start_line LIMIT ?`, key, query, limit)
+	rows, err = d.db.QueryContext(ctx, `SELECT `+symCols+from+` AND instr(lower(s.qname), lower(?3)) > 0
+		ORDER BY length(s.qname), f.path, s.start_line LIMIT ?4`, key, file, query, limit, likeEscape(file))
 	if err != nil {
 		return nil, err
 	}
 	return scanSyms(rows)
+}
+
+// likeEscape makes s match itself in a LIKE pattern (ESCAPE '\').
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
 // Members are the definitions inside s (a class's methods), in order.
@@ -104,6 +113,16 @@ func (d *DB) byName(ctx context.Context, key, name string) ([]Sym, error) {
 		return nil, err
 	}
 	return scanSyms(rows)
+}
+
+// goModule is the project's Go module path ("" when it has none).
+func (d *DB) goModule(ctx context.Context, key string) (string, error) {
+	var m string
+	err := d.db.QueryRowContext(ctx, `SELECT go_module FROM projects WHERE key = ?`, key).Scan(&m)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return m, err
 }
 
 // inChunks is how many ids one IN (...) list holds.
@@ -219,6 +238,10 @@ func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, 
 	if err != nil {
 		return nil, 0, err
 	}
+	goMod, err := d.goModule(ctx, key)
+	if err != nil {
+		return nil, 0, err
+	}
 	symsOf, err := d.fileSyms(ctx, fileIDs)
 	if err != nil {
 		return nil, 0, err
@@ -233,7 +256,7 @@ func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, 
 		if in != nil && in.ID == s.ID && r.kind == "call" && r.qual == "" && s.Lang == "python" {
 			continue // a Python function's own name inside it: recursion, not a caller to list
 		}
-		c := certainty(s, same, r, importsOf[r.fileID], in)
+		c := certainty(s, same, r, importsOf[r.fileID], in, goMod)
 		if c == "" {
 			continue // reaches another definition of that name
 		}
@@ -284,6 +307,10 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 		return nil, nil, nil, err
 	}
 	imps := importsOf[s.FileID]
+	goMod, err := d.goModule(ctx, key)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	byName := map[string][]Sym{}
 	seen := map[string]bool{}
 	for _, r := range refs {
@@ -308,7 +335,7 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 			if t.ID == s.ID {
 				continue // recursion
 			}
-			if c := certainty(t, targets, r, imps, in); c != "" {
+			if c := certainty(t, targets, r, imps, in, goMod); c != "" {
 				reached = append(reached, Use{Path: r.path, Line: r.line, Certainty: c, Target: &t})
 			}
 		}
@@ -347,7 +374,7 @@ const maxShownQualifier = 30
 // inside definition in) reaches s, one of the project's definitions named
 // alike (same); "" means it reaches something else. A use reached through
 // an imported name is decided by that import alone.
-func certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) string {
+func certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym, goMod string) string {
 	sameFile := r.fileID == s.FileID
 	seg, rest, _ := strings.Cut(r.qual, ".")
 	switch s.Lang {
@@ -366,7 +393,7 @@ func certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) string {
 			if local != seg {
 				continue
 			}
-			reaches := goImportReaches(im.name, path.Dir(s.Path))
+			reaches := goImportReaches(im.name, path.Dir(s.Path), goMod)
 			switch {
 			case !reaches:
 				return "" // another package's
@@ -460,9 +487,13 @@ func isTypeKind(kind string) bool {
 func isMethodKind(kind string) bool { return kind == "method" }
 
 // goImportReaches reports whether a Go import path names the package in
-// folder dir (relative to the project root): the path ends with it.
-func goImportReaches(importPath, dir string) bool {
-	return dir != "." && (importPath == dir || strings.HasSuffix(importPath, "/"+dir))
+// folder dir (relative to the project root): the path ends with it, or is
+// the module's own path for the root folder.
+func goImportReaches(importPath, dir, goMod string) bool {
+	if dir == "." {
+		return goMod != "" && importPath == goMod
+	}
+	return importPath == dir || strings.HasSuffix(importPath, "/"+dir)
 }
 
 // pyModule is a Python file's module: pkg/sub/mod.py is pkg.sub.mod,

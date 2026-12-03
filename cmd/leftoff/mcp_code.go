@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/arminmacx/leftoff/internal/codemap"
 	codemaprun "github.com/arminmacx/leftoff/internal/codemap/run"
+	"github.com/arminmacx/leftoff/internal/settings"
 )
 
 // How much one code answer holds (it goes into the AI's context).
@@ -55,8 +57,17 @@ func addCodeTool(server *mcp.Server, m *mcpServer) {
 }
 
 func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
+	ask := strings.ToLower(strings.TrimSpace(in.Ask))
+	switch ask {
+	case "", "explain", "find", "callers", "calls":
+	default:
+		return fmt.Sprintf("Unknown question %q: use explain, find, callers or calls.", in.Ask), nil
+	}
 	if _, err := codemaprun.Exe(); err != nil {
 		return "leftoff's code map isn't installed with this version of leftoff.", nil
+	}
+	if prefs, err := settings.Load(c.m.dir); err != nil || prefs.IsIgnored(c.m.root) {
+		return "This folder is private: leftoff reads nothing here.", nil // or its settings are unreadable: the same caution
 	}
 	building := c.refresh(ctx)
 	db, err := codemap.Open(ctx, c.m.dir)
@@ -79,23 +90,13 @@ func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
 	if name == "" {
 		return "Say which name to look up.", nil
 	}
-	syms, err := db.Find(ctx, c.m.project, name, codeFindLimit+1)
+	syms, err := db.Find(ctx, c.m.project, name, projectPath(c.m.root, in.Path), codeFindLimit+1)
 	if err != nil {
 		return "", err
-	}
-	if in.Path != "" {
-		var inFile []codemap.Sym
-		for _, s := range syms {
-			if s.Path == in.Path || strings.HasSuffix(s.Path, "/"+in.Path) {
-				inFile = append(inFile, s)
-			}
-		}
-		syms = inFile
 	}
 	if len(syms) == 0 {
 		return fmt.Sprintf("Nothing named %q in this project's code map (%d files read). Try part of the name.%s", name, st.Files, note), nil
 	}
-	ask := strings.ToLower(strings.TrimSpace(in.Ask))
 	if ask == "find" || len(syms) > 1 && !allSameDefinition(syms) {
 		return findAnswer(syms, ask != "find") + note, nil
 	}
@@ -117,8 +118,6 @@ func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
 				}
 			}
 		}
-	default:
-		return fmt.Sprintf("Unknown question %q: use explain, find, callers or calls.", in.Ask), nil
 	}
 	if err != nil {
 		return "", err
@@ -140,8 +139,24 @@ func (c *codeTool) refresh(ctx context.Context) bool {
 	}
 	rctx, cancel := context.WithTimeout(ctx, codemaprun.RefreshLimit)
 	defer cancel()
-	err := codemaprun.Index(rctx, c.m.dir, c.m.root, nil, codemap.Attribution{})
-	return err != nil && errors.Is(rctx.Err(), context.DeadlineExceeded)
+	err := codemaprun.Refresh(rctx, c.m.dir, c.m.root)
+	return errors.Is(err, codemaprun.ErrBusy) || err != nil && errors.Is(rctx.Err(), context.DeadlineExceeded)
+}
+
+// projectPath is a file the AI named (absolute, relative, with \ on
+// Windows) as the code map stores it: relative to the project, with /.
+func projectPath(root, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if filepath.IsAbs(p) && root != "" {
+		if rel, err := filepath.Rel(root, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			p = rel
+		}
+	}
+	p = strings.ReplaceAll(filepath.ToSlash(p), `\`, "/")
+	return strings.TrimPrefix(p, "./")
 }
 
 // allSameDefinition: several hits can be one definition seen twice (a

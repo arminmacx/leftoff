@@ -53,3 +53,20 @@ func TestCodeCardPart(t *testing.T) {
 		t.Fatalf("a tool with no session that changed code: %q", got)
 	}
 }
+
+// The code tool takes a file as AI tools give it.
+func TestProjectPath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "proj")
+	for in, want := range map[string]string{
+		"":                                      "",
+		"internal/server/server.go":             "internal/server/server.go",
+		"./server.go":                           "server.go",
+		`internal\server\server.go`:             "internal/server/server.go",
+		filepath.Join(root, "internal", "a.go"): "internal/a.go",
+		filepath.Join(filepath.Dir(root), "x.go"): filepath.ToSlash(filepath.Join(filepath.Dir(root), "x.go")),
+	} {
+		if got := projectPath(root, in); got != want {
+			t.Errorf("projectPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

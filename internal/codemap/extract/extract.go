@@ -174,20 +174,25 @@ func File(path string, src []byte) (*Result, error) {
 	res := &Result{HasError: root.HasError()}
 
 	type def struct {
-		node    *gts.Node
-		kind    string
-		name    string
-		recv    string
-		doc     string
-		inClass bool
+		node   *gts.Node
+		kind   string
+		name   string
+		nameAt uint32 // where the name is: orders twins (var P, Q int)
+		recv   string
+		doc    string
 	}
-	defs := map[[2]uint32]*def{} // by byte range: two rules may describe one definition
+	type defKey struct {
+		start, end uint32
+		name       string
+	}
+	defs := map[defKey]*def{} // two rules may describe one definition; one spec may name several
 	var refs []struct {
 		node *gts.Node
 		ref  Ref
 	}
 	for _, m := range l.query.Execute(tree) {
 		var kind, name, qual, alias, recv, doc string
+		var nameAt uint32
 		var node *gts.Node
 		isDef := false
 		for _, c := range m.Captures {
@@ -198,7 +203,7 @@ func File(path string, src []byte) (*Result, error) {
 			case strings.HasPrefix(c.Name, "ref."):
 				kind, node = strings.TrimPrefix(c.Name, "ref."), c.Node
 			case c.Name == "name":
-				name = text
+				name, nameAt = text, c.Node.StartByte()
 			case c.Name == "qualifier":
 				qual = text
 			case c.Name == "alias":
@@ -213,14 +218,14 @@ func File(path string, src []byte) (*Result, error) {
 			continue
 		}
 		if isDef {
-			key := [2]uint32{node.StartByte(), node.EndByte()}
+			key := defKey{node.StartByte(), node.EndByte(), name}
 			if d := defs[key]; d != nil {
 				if d.doc == "" {
 					d.doc = doc
 				}
 				continue
 			}
-			defs[key] = &def{node: node, kind: kind, name: name, recv: recv, doc: doc}
+			defs[key] = &def{node: node, kind: kind, name: name, nameAt: nameAt, recv: recv, doc: doc}
 			continue
 		}
 		if kind == "import" {
@@ -243,13 +248,17 @@ func File(path string, src []byte) (*Result, error) {
 		if a.StartByte() != b.StartByte() {
 			return a.StartByte() < b.StartByte()
 		}
-		return a.EndByte() > b.EndByte() // outer first
+		if a.EndByte() != b.EndByte() {
+			return a.EndByte() > b.EndByte() // outer first
+		}
+		return ordered[i].nameAt < ordered[j].nameAt
 	})
 	ends := make([]uint32, 0, len(ordered)) // each symbol's end byte
 	var stack []int
 	for _, d := range ordered {
-		for len(stack) > 0 && ends[stack[len(stack)-1]] <= d.node.StartByte() {
-			stack = stack[:len(stack)-1]
+		for len(stack) > 0 && (ends[stack[len(stack)-1]] <= d.node.StartByte() ||
+			ordered[stack[len(stack)-1]].node.StartByte() == d.node.StartByte() && ends[stack[len(stack)-1]] == d.node.EndByte()) {
+			stack = stack[:len(stack)-1] // ended before d, or d is its twin (var P, Q int)
 		}
 		parent := -1
 		if len(stack) > 0 {

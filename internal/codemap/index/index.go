@@ -72,6 +72,17 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		return st, fmt.Errorf("settings unreadable: %w", err)
 	}
 	if prefs.IsIgnored(root) {
+		// Made private after it was read: its code map goes too. One never
+		// read gets no code map file.
+		if _, err := os.Stat(filepath.Join(opts.DataDir, codemap.FileName)); err == nil {
+			if db, err := codemap.Open(ctx, opts.DataDir); err == nil {
+				err = db.DropProject(ctx, store.NormalizeProject(root))
+				db.Close()
+				if err != nil {
+					return st, err
+				}
+			}
+		}
 		return st, ErrPrivate
 	}
 	db, err := codemap.Open(ctx, opts.DataDir)
@@ -247,7 +258,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		firstErr = ctx.Err()
 	}
 	if firstErr == nil && sweep {
-		firstErr = db.Finish(ctx, pid, head(ctx, root), time.Now())
+		firstErr = db.Finish(ctx, pid, head(ctx, root), goModule(root), time.Now())
 	}
 	if opts.Progress != nil {
 		opts.Progress(done, total)
@@ -326,6 +337,20 @@ func list(ctx context.Context, root string) ([]string, error) {
 		return lctx.Err()
 	})
 	return files, err
+}
+
+// goModule is the module path in the project's go.mod, "" without one.
+func goModule(root string) string {
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "module" {
+			return strings.Trim(f[1], `"`)
+		}
+	}
+	return ""
 }
 
 // head is the project's current git commit, "" outside git.
