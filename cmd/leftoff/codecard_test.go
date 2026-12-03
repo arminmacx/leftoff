@@ -8,6 +8,8 @@ import (
 
 	"github.com/arminmacx/leftoff/internal/codemap"
 	"github.com/arminmacx/leftoff/internal/codemap/index"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // The session-start note names what the tool's last session changed and
@@ -68,5 +70,29 @@ func TestProjectPath(t *testing.T) {
 		if got := projectPath(root, in); got != want {
 			t.Errorf("projectPath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A folder made private loses its code map when the next session starts.
+func TestCodeCardPrivate(t *testing.T) {
+	ctx := context.Background()
+	data, root := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o644)
+	if _, err := index.Run(ctx, index.Options{DataDir: data, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.SaveServerIgnored(data, []string{root}); err != nil { // private on the paired server
+		t.Fatal(err)
+	}
+	if got := codeCardPart(ctx, data, root, "claude-code", "s1"); got != "" {
+		t.Fatalf("a private folder's note: %q", got)
+	}
+	db, err := codemap.Open(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if st, _ := db.ProjectStatus(ctx, store.NormalizeProject(root)); st.Files != 0 {
+		t.Fatalf("its code map is still there: %+v", st)
 	}
 }

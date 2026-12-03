@@ -242,6 +242,9 @@ func (in *Ingester) refreshServerPrivate(ctx context.Context) {
 		return
 	}
 	in.serverPriv, in.settingsOK = ignored, true
+	if err := settings.SaveServerIgnored(in.dir, ignored); err != nil { // for the code map
+		in.log.Warn("couldn't keep the server's private folders for the code map", "err", err)
+	}
 }
 
 // drainLocked does the work of Drain; forRead keeps it within a read's budget.
@@ -250,6 +253,9 @@ func (in *Ingester) drainLocked(ctx context.Context, forRead bool) error {
 		in.log.Error("spool cap", "err", err)
 	} else if len(dropped) > 0 {
 		in.log.Error("spool over its size cap; oldest captured events dropped", "batches", dropped)
+		for _, name := range dropped {
+			delete(in.noted, name)
+		}
 	}
 	if in.remote != nil && in.Offline() {
 		in.noteWaiting(ctx) // the code map stays on this computer: it still learns of edits

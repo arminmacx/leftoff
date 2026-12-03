@@ -72,9 +72,9 @@ func (d *DB) Find(ctx context.Context, key, query, file string, limit int) ([]Sy
 		return nil, nil
 	}
 	const from = ` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
-		WHERE p.key = ?1 AND (?2 = '' OR f.path = ?2 OR f.path LIKE '%/' || ?5 ESCAPE '\')`
+		WHERE p.key = ?1 AND (?2 = '' OR f.path = ?2 OR substr(f.path, -length(?2) - 1) = '/' || ?2)`
 	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+from+` AND (s.name = ?3 OR s.qname = ?3)
-		ORDER BY f.path, s.start_line LIMIT ?4`, key, file, query, limit, likeEscape(file))
+		ORDER BY f.path, s.start_line LIMIT ?4`, key, file, query, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -83,16 +83,11 @@ func (d *DB) Find(ctx context.Context, key, query, file string, limit int) ([]Sy
 		return exact, err
 	}
 	rows, err = d.db.QueryContext(ctx, `SELECT `+symCols+from+` AND instr(lower(s.qname), lower(?3)) > 0
-		ORDER BY length(s.qname), f.path, s.start_line LIMIT ?4`, key, file, query, limit, likeEscape(file))
+		ORDER BY length(s.qname), f.path, s.start_line LIMIT ?4`, key, file, query, limit)
 	if err != nil {
 		return nil, err
 	}
 	return scanSyms(rows)
-}
-
-// likeEscape makes s match itself in a LIKE pattern (ESCAPE '\').
-func likeEscape(s string) string {
-	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
 // Members are the definitions inside s (a class's methods), in order.

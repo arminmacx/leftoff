@@ -41,8 +41,7 @@ CREATE TABLE projects (
 	state      TEXT    NOT NULL DEFAULT '', -- indexing, ready
 	done       INTEGER NOT NULL DEFAULT 0,
 	total      INTEGER NOT NULL DEFAULT 0,
-	indexed_at INTEGER NOT NULL DEFAULT 0,
-	go_module  TEXT    NOT NULL DEFAULT '' -- go.mod's module path at the root: imports of it reach the root package
+	indexed_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE files (
 	id         INTEGER PRIMARY KEY,
@@ -99,6 +98,9 @@ CREATE TABLE changes (
 	at         INTEGER NOT NULL
 );
 CREATE INDEX changes_by_project ON changes (project_id, at DESC);
+`, `
+-- go.mod's module path at the project root: imports of it reach the root package.
+ALTER TABLE projects ADD COLUMN go_module TEXT NOT NULL DEFAULT '';
 `}
 
 // Open opens (or creates) the code map in dataDir.

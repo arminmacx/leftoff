@@ -22,7 +22,8 @@ func codeCardPart(ctx context.Context, dir, project, tool, session string) strin
 	if _, err := os.Stat(filepath.Join(dir, codemap.FileName)); err != nil {
 		return "" // no code map yet: the hook doesn't create one
 	}
-	if prefs, err := settings.Load(dir); err != nil || prefs.IsIgnored(project) {
+	prefs, err := settings.LoadWithServer(dir)
+	if err != nil {
 		return ""
 	}
 	db, err := codemap.Open(ctx, dir)
@@ -31,11 +32,15 @@ func codeCardPart(ctx context.Context, dir, project, tool, session string) strin
 	}
 	defer db.Close()
 	key := store.NormalizeProject(project)
-	last, lastAt, mine, err := db.LastSession(ctx, key, tool, session, codeCardNames+1)
+	if prefs.IsIgnored(project) {
+		db.DropProject(ctx, key) // made private: its code map goes
+		return ""
+	}
+	last, firstAt, mine, err := db.LastSession(ctx, key, tool, session, codeCardNames+1)
 	if err != nil || last == "" {
 		return ""
 	}
-	others, err := db.ChangedSince(ctx, key, lastAt, tool, last, codeCardNames+1) // after that session's last change
+	others, err := db.ChangedSince(ctx, key, firstAt, tool, last, codeCardNames+1) // from that session's start on
 	if err != nil {
 		return ""
 	}

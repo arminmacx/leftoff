@@ -73,21 +73,25 @@ func (d *DB) RecentChanges(ctx context.Context, key string, since time.Time, lim
 }
 
 // LastSession is the newest session of tool, other than except, that
-// changed the project's code: its id, when its last change was, and its
+// changed the project's code: its id, when its first change was, and its
 // changes (one per definition, newest first, at most limit).
 func (d *DB) LastSession(ctx context.Context, key, tool, except string, limit int) (string, time.Time, []Change, error) {
 	var session string
-	var last int64
-	err := d.db.QueryRowContext(ctx, `SELECT c.session, c.at FROM changes c JOIN projects p ON p.id = c.project_id
-		WHERE p.key = ? AND c.tool = ? AND c.session <> ? ORDER BY c.at DESC, c.id DESC LIMIT 1`, key, tool, except).Scan(&session, &last)
+	err := d.db.QueryRowContext(ctx, `SELECT c.session FROM changes c JOIN projects p ON p.id = c.project_id
+		WHERE p.key = ? AND c.tool = ? AND c.session <> ? ORDER BY c.at DESC, c.id DESC LIMIT 1`, key, tool, except).Scan(&session)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", time.Time{}, nil, nil
 	}
 	if err != nil {
 		return "", time.Time{}, nil, err
 	}
+	var first int64
+	if err := d.db.QueryRowContext(ctx, `SELECT min(c.at) FROM changes c JOIN projects p ON p.id = c.project_id
+		WHERE p.key = ? AND c.tool = ? AND c.session = ?`, key, tool, session).Scan(&first); err != nil {
+		return "", time.Time{}, nil, err
+	}
 	cs, err := d.changes(ctx, `p.key = ? AND c.tool = ? AND c.session = ?`, []any{key, tool, session}, limit)
-	return session, time.UnixMilli(last), cs, err
+	return session, time.UnixMilli(first), cs, err
 }
 
 // ChangedSince lists the project's changes from a time on made by anyone

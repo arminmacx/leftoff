@@ -177,9 +177,10 @@ func TestCommentQuotesAndBuiltins(t *testing.T) {
 	check(t, "refs", refs(r), `call fmt|Sprint| 5 from=kind`)
 }
 
-// Grouped and multi-name package variables, and generic calls.
+// Grouped and multi-name package variables; generic calls and calls through
+// a map's function, which read alike, aren't recorded.
 func TestGoVarsAndGenericCalls(t *testing.T) {
-	src := "package p\n\nvar (\n\tX = 1\n\tY = 2\n)\n\nvar P, Q int\n\nconst a, b = 1, 2\n\nfunc f() { G[int](1); pkg.H[string]() }\n"
+	src := "package p\n\nvar (\n\tX = 1\n\tY = 2\n)\n\nvar P, Q int\n\nconst a, b = 1, 2\n\nfunc f() { G[int](1); pkg.H[string](); handlers[k](w) }\n"
 	r, err := File("p.go", []byte(src))
 	if err != nil {
 		t.Fatal(err)
@@ -193,10 +194,7 @@ const a 10-10 parent=- exported=false | a, b = 1, 2 |
 const b 10-10 parent=- exported=false | a, b = 1, 2 |
 function f 12-12 parent=- exported=false | func f() |
 `)
-	check(t, "refs", refs(r), `
-call |G| 12 from=f
-call pkg|H| 12 from=f
-`)
+	check(t, "refs", refs(r), "") // explicit type arguments read like indexing: not recorded
 }
 
 func TestUnsupported(t *testing.T) {

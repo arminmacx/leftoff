@@ -22,6 +22,7 @@ import (
 
 	"github.com/arminmacx/leftoff/internal/event"
 	"github.com/arminmacx/leftoff/internal/pairing"
+	"github.com/arminmacx/leftoff/internal/settings"
 	"github.com/arminmacx/leftoff/internal/store"
 	"github.com/arminmacx/leftoff/internal/tlscert"
 )
@@ -96,6 +97,7 @@ func Save(dataDir string, cfg Config) error {
 
 // Remove forgets the pairing.
 func Remove(dataDir string) error {
+	os.Remove(filepath.Join(dataDir, settings.ServerIgnoredFile)) // the server's private folders go with it
 	err := os.Remove(filepath.Join(dataDir, FileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

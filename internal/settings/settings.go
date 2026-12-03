@@ -155,3 +155,43 @@ func (s Settings) IsIgnored(dir string) bool {
 	}
 	return false
 }
+
+// ServerIgnoredFile holds, on a computer paired with a server, the server's
+// private folders as the helper last read them, for the programs that can't
+// ask the helper (leftoff's code map reads code on this computer).
+const ServerIgnoredFile = "server-private.json"
+
+// SaveServerIgnored keeps the server's private folders for LoadWithServer.
+func SaveServerIgnored(dataDir string, dirs []string) error {
+	data, err := json.Marshal(dirs)
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dataDir, ServerIgnoredFile+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dataDir, ServerIgnoredFile))
+}
+
+// LoadWithServer is Load with the paired server's private folders (as last
+// read) added to Ignored.
+func LoadWithServer(dataDir string) (Settings, error) {
+	s, err := Load(dataDir)
+	if err != nil {
+		return s, err
+	}
+	data, err := os.ReadFile(filepath.Join(dataDir, ServerIgnoredFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	var server []string
+	if err := json.Unmarshal(data, &server); err != nil {
+		return s, fmt.Errorf("settings: %s is not valid JSON: %w", ServerIgnoredFile, err)
+	}
+	s.Ignored = append(append([]string{}, s.Ignored...), server...)
+	return s, nil
+}

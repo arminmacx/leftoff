@@ -67,7 +67,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 	if err != nil {
 		return st, err
 	}
-	prefs, err := settings.Load(opts.DataDir)
+	prefs, err := settings.LoadWithServer(opts.DataDir) // with a paired server's private folders
 	if err != nil {
 		return st, fmt.Errorf("settings unreadable: %w", err)
 	}

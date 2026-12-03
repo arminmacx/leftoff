@@ -94,7 +94,11 @@ func run(args []string) error {
 	// One writer at a time: an edit's run waits for a running sweep.
 	lock := flock.New(filepath.Join(*dataDir, codemap.FileName+".lock"))
 	if *noWait {
-		if ok, err := lock.TryLock(); err != nil || !ok {
+		ok, err := lock.TryLock()
+		if err != nil {
+			return err
+		}
+		if !ok {
 			return errBusy
 		}
 	} else {

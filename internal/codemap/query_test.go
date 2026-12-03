@@ -152,8 +152,8 @@ outside: os.path.join`)
 		t.Errorf("a partial name: %v", syms)
 	}
 	// A file narrows the search before any limit: the exact path, or one
-	// it ends; a _ in it is a plain character.
-	for file, want := range map[string]int{"pkg/models.py": 1, "models.py": 1, "views.py": 0, "": 2, "m_dels.py": 0} {
+	// it ends (with the same case); a _ or % in it is a plain character.
+	for file, want := range map[string]int{"pkg/models.py": 1, "models.py": 1, "views.py": 0, "": 2, "m_dels.py": 0, "%.py": 0, "Models.py": 0} {
 		if syms, _ := db.Find(context.Background(), key, "save", file, 1); len(syms) != min(want, 1) || want == 2 && len(syms) != 1 {
 			t.Errorf("save in %q: %v", file, syms)
 		}

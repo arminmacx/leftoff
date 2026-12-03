@@ -64,16 +64,6 @@ func Exe() (string, error) {
 	return p, nil
 }
 
-// Index runs leftoff-index for the project at root and waits: files (an
-// edit, credited to by) or, with none, the whole project.
-func Index(ctx context.Context, dataDir, root string, files []string, by codemap.Attribution) error {
-	exe, err := Exe()
-	if err != nil {
-		return err
-	}
-	return index(ctx, exe, dataDir, root, files, by, false)
-}
-
 // ErrBusy: another leftoff-index is writing the code map.
 var ErrBusy = errors.New("the code map is being written by another leftoff-index")
 
@@ -88,6 +78,8 @@ func Refresh(ctx context.Context, dataDir, root string) error {
 	return index(ctx, exe, dataDir, root, nil, codemap.Attribution{}, true)
 }
 
+// index runs leftoff-index for the project at root and waits: files (an
+// edit, credited to by) or, with none, the whole project.
 func index(ctx context.Context, exe, dataDir, root string, files []string, by codemap.Attribution, noWait bool) error {
 	args := []string{"-data-dir", dataDir, "-project", root}
 	if noWait {

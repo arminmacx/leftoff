@@ -44,3 +44,24 @@ func TestHelperIdle(t *testing.T) {
 		}
 	}
 }
+
+// A paired server's private folders count where the helper can't be asked.
+func TestLoadWithServer(t *testing.T) {
+	dir := t.TempDir()
+	if err := Save(dir, Settings{Ignored: []string{"/mine"}}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := LoadWithServer(dir); err != nil || !s.IsIgnored("/mine/x") || s.IsIgnored("/theirs") {
+		t.Fatalf("without the server's list: %+v %v", s, err)
+	}
+	if err := SaveServerIgnored(dir, []string{"/theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadWithServer(dir)
+	if err != nil || !s.IsIgnored("/mine") || !s.IsIgnored("/theirs/y") {
+		t.Fatalf("with it: %+v %v", s, err)
+	}
+	if l, _ := Load(dir); l.IsIgnored("/theirs") {
+		t.Fatal("Load mixed in the server's list")
+	}
+}

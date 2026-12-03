@@ -40,15 +40,9 @@
     operand: (_) @qualifier
     field: (field_identifier) @name)) @ref.call
 
-; Generic calls: F[int](x) reads as a conversion to a generic type;
-; pkg.F[int]() as a call of an index expression.
-(type_conversion_expression type: (generic_type type: (type_identifier) @name)) @ref.call
-(call_expression function: (index_expression operand: (identifier) @name)) @ref.call
-(call_expression
-  function: (index_expression
-    operand: (selector_expression
-      operand: (_) @qualifier
-      field: (field_identifier) @name))) @ref.call
+; A call with explicit type arguments (F[int](x), pkg.F[T]()) reads exactly
+; like calling a function kept in a map or slice (handlers[k](w)): the
+; grammar can't tell them apart, so neither is recorded as a call.
 
 (import_spec name: (package_identifier) @alias path: (interpreted_string_literal) @name) @ref.import
 (import_spec !name path: (interpreted_string_literal) @name) @ref.import

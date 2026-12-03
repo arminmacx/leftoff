@@ -66,7 +66,13 @@ func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
 	if _, err := codemaprun.Exe(); err != nil {
 		return "leftoff's code map isn't installed with this version of leftoff.", nil
 	}
-	if prefs, err := settings.Load(c.m.dir); err != nil || prefs.IsIgnored(c.m.root) {
+	if prefs, err := settings.LoadWithServer(c.m.dir); err != nil || prefs.IsIgnored(c.m.root) {
+		if err == nil { // made private: a code map read earlier goes
+			if db, err := codemap.Open(ctx, c.m.dir); err == nil {
+				db.DropProject(ctx, c.m.project)
+				db.Close()
+			}
+		}
 		return "This folder is private: leftoff reads nothing here.", nil // or its settings are unreadable: the same caution
 	}
 	building := c.refresh(ctx)
@@ -83,8 +89,11 @@ func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
 		return "The code map of this project is being built; ask again in a moment, or read the files meanwhile.", nil
 	}
 	note := ""
-	if st.State == "indexing" || building {
+	switch {
+	case st.State == "indexing":
 		note = fmt.Sprintf("\n(The code map is still being built: %d of %d files read; answers may be incomplete.)", st.Done, st.Total)
+	case building:
+		note = "\n(The code map is being updated right now; a file changed in the last seconds may not be in this answer yet.)"
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
