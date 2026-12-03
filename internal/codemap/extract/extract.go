@@ -44,14 +44,16 @@ type Symbol struct {
 	Doc       string
 	BodyHash  string // fingerprint of its text: tells whether an edit changed it
 	Exported  bool
+	Result    string // a function: what calling it gives; a variable: its type (typenote's notation)
 }
 
-// Ref is one use of a name.
+// Ref is one use of a name, or (kind field) a struct's or class's field.
 type Ref struct {
-	Kind      string // call, import, inherit
-	Name      string // what is used: Println, "os/exec", Base
-	Qualifier string // what it is reached through: fmt in fmt.Println; the module of a from-import
+	Kind      string // call, import, inherit, field
+	Name      string // what is used: Println, "os/exec", Base; a field's name
+	Qualifier string // what it is reached through: fmt in fmt.Println; the module of a from-import; a field's owner (qualified name)
 	Alias     string // an import's local name
+	Recv      string // a call through a value: the value's type; a field: its type (typenote's notation)
 	Line      int
 	From      int // index of the enclosing definition, -1 at top level
 }
@@ -61,6 +63,12 @@ type Result struct {
 	Symbols  []Symbol
 	Refs     []Ref
 	HasError bool // the parser had to recover from a syntax error somewhere
+}
+
+// defKey identifies a definition: its node and name (one var spec can name several).
+type defKey struct {
+	start, end uint32
+	name       string
 }
 
 // lang is one supported language.
@@ -181,10 +189,6 @@ func File(path string, src []byte) (*Result, error) {
 		recv   string
 		doc    string
 	}
-	type defKey struct {
-		start, end uint32
-		name       string
-	}
 	defs := map[defKey]*def{} // two rules may describe one definition; one spec may name several
 	var refs []struct {
 		node *gts.Node
@@ -237,6 +241,23 @@ func File(path string, src []byte) (*Result, error) {
 		}{node, Ref{Kind: kind, Name: name, Qualifier: qual, Alias: alias, Line: int(node.StartPoint().Row) + 1}})
 	}
 
+	types := inferTypes(l, root, src)
+	for i := range refs {
+		if refs[i].ref.Kind == "call" {
+			refs[i].ref.Recv = types.recv[spanOf(refs[i].node)]
+		}
+	}
+	seenField := map[[2]string]bool{}
+	for _, f := range types.fields {
+		if k := [2]string{f.owner, f.name}; f.typ != "" && !seenField[k] { // the first typed assignment says it
+			seenField[k] = true
+			refs = append(refs, struct {
+				node *gts.Node
+				ref  Ref
+			}{f.node, Ref{Kind: "field", Name: f.name, Qualifier: f.owner, Recv: f.typ, Line: int(f.node.StartPoint().Row) + 1}})
+		}
+	}
+
 	// Definitions in source order; each one's parent is the innermost
 	// definition around it.
 	ordered := make([]*def, 0, len(defs))
@@ -274,6 +295,7 @@ func File(path string, src []byte) (*Result, error) {
 			Doc:       firstSentence(d.doc),
 			BodyHash:  hashOf(src[d.node.StartByte():d.node.EndByte()]),
 			Exported:  l.exported(d.name),
+			Result:    types.results[defKey{d.node.StartByte(), d.node.EndByte(), d.name}],
 		}
 		if s.Doc == "" {
 			s.Doc = firstSentence(commentBefore(d.node, l.gl, src))

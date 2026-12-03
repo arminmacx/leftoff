@@ -55,6 +55,7 @@ const MOVE_MS = 850;         // blocks flying to their new layers when a block i
 const FOG_FAR = 0.38;        // brightness of the farthest blocks
 const KINDS = [["all", "All"], ["function", "Functions"], ["method", "Methods"], ["types", "Types"], ["const", "Constants"]];
 const TYPE_KINDS = ["struct", "interface", "type", "class", "enum", "trait"];
+const VALUE_KINDS = ["const", "var"]; // the Constants chip (a Python constant is a module variable); their reads aren't recorded
 const KIND_MARK = { function: "fn", method: "m", struct: "S", interface: "I", type: "T", class: "C", enum: "E", trait: "Tr", const: "c", var: "v" };
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -121,28 +122,29 @@ export async function mount(ctx, project, box) {
     board.wake();
   });
 
-  const kindOk = (k) => kind === "all" || k === kind || kind === "types" && TYPE_KINDS.includes(k);
+  const kindOk = (k) => kind === "all" || k === kind || kind === "types" && TYPE_KINDS.includes(k) || kind === "const" && VALUE_KINDS.includes(k);
   const mark = (k) => h("span", { class: "code-kind k-" + (TYPE_KINDS.includes(k) ? "type" : k) }, KIND_MARK[k] || "?");
   const place = (s) => `${s.path}:${s.start}`;
 
   function drawChips() {
     chips.replaceChildren(...KINDS.map(([k, label]) => h("button", { type: "button", class: "chip", "aria-pressed": String(k === kind),
-      onclick: () => { kind = k; drawChips(); drawList(); } }, label)));
+      onclick: () => { kind = k; drawChips(); load(input.value.trim()).catch((e) => ctx.toast?.(e.message, true)); } }, label)));
   }
   function drawList() {
     const shown = items.filter((s) => kindOk(s.kind));
-    listHead.replaceChildren(h("span", {}, listKind === "top" ? "Most called (sure calls; tests left out)" : plural(shown.length, "match", "matches")),
+    const heading = kind === "const" ? "In file order (tests left out)" : "Most called first (sure calls; tests left out)";
+    listHead.replaceChildren(h("span", {}, listKind === "top" ? heading : plural(shown.length, "match", "matches")),
       h("span", {}, listKind === "top" ? "callers" : ""));
     list.replaceChildren(...(shown.length ? shown.map((s) => h("li", {},
       h("button", { type: "button", "aria-current": String(!!current && current.path === s.path && current.qname === s.qname), onclick: () => select(s) },
         mark(s.kind),
         h("span", { class: "code-name" }, h("span", { class: "nm" }, s.qname), h("span", { class: "at" }, place(s))),
         h("span", { class: "n", title: s.total > s.sure ? `${s.total} in all, ${s.total - s.sure} maybe` : "" }, s.sure ? String(s.sure) : ""))))
-      : [h("li", { class: "muted code-none" }, listKind === "top" ? "Nothing is called from elsewhere in the project yet." : "Nothing named like that.")]));
+      : [h("li", { class: "muted code-none" }, listKind !== "top" ? "Nothing named like that." : kind === "all" ? "Nothing is called from elsewhere in the project yet." : "None of this kind in the project.")]));
   }
   async function load(text) {
     const seq = ++loadSeq;
-    const r = await api(q("find", text ? "&q=" + encodeURIComponent(text) : ""));
+    const r = await api(q("find", (text ? "&q=" + encodeURIComponent(text) : "") + (kind !== "all" ? "&kind=" + kind : "")));
     if (seq !== loadSeq || !alive()) return null;
     if (!r.items) { start(); return null; } // made private, or the code map is gone: say so
     items = r.items; listKind = r.list; drawList();
@@ -160,17 +162,20 @@ export async function mount(ctx, project, box) {
     current = r.symbol;
     history.replaceState(null, "", `#/p/${encodeURIComponent(project)}?view=code&path=${encodeURIComponent(current.path)}&qname=${encodeURIComponent(current.qname)}&line=${current.start}`);
     drawList();
-    drawCard(r);
-    board.show(r, fromBoard);
+    if (!drawCard(r)) board.show(r, fromBoard);
   }
 
   function drawCard(r) {
-    const s = r.symbol, maybes = r.callers_maybe;
+    // a constant or variable that isn't called (a variable may hold a function): where it is and its value;
+    // who reads it isn't recorded, so no stack and no call lists. drawCard reports whether it is one.
+    const s = r.symbol, maybes = r.callers_maybe, value = VALUE_KINDS.includes(s.kind) && !r.callers_total && !r.calls.length;
+    for (const el of [boardBox, legend, callersBox, callsBox]) el.hidden = value;
     card.replaceChildren(
       h("div", { class: "code-title" }, mark(s.kind), h("h2", {}, s.qname), h("span", { class: "code-loc" }, `${s.path}:${s.start}–${s.end}`)),
       h("pre", { class: "code-sig" }, s.signature || s.qname),
       s.doc ? h("p", { class: "code-doc" }, s.doc) : h("p", { class: "code-doc muted" }, "No description written above it."),
-      h("div", { class: "stats" },
+      value ? h("p", { class: "muted code-note" }, "The code map records calls, not reads, so it can't list where a constant or variable is used yet.") : "",
+      value ? "" : h("div", { class: "stats" },
         stat(r.callers_total, "callers" + (maybes ? ` · ${maybes} maybe` : "")),
         stat(r.calls.length, "calls in the project"),
         stat(r.outside.length, "library calls"),
@@ -194,6 +199,7 @@ export async function mount(ctx, project, box) {
         h("span", { class: "at", title: fullTime(c.at) }, `${ago(c.at)} · ${c.tool || "outside an AI session"}`))))
         : h("p", { class: "muted code-none" }, "No change recorded yet. Changes made in AI sessions are credited to the session."));
     changesBox.querySelector("h2").id = "code-changes";
+    return value;
   }
   function stat(n, label) { return h("div", { class: "stat" }, h("b", {}, String(n)), h("span", {}, label)); }
   function link(text, s) { return h("button", { type: "button", class: "code-link", onclick: () => select(s) }, text); }

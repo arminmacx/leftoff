@@ -19,7 +19,7 @@ func symbols(r *Result) string {
 	return b.String()
 }
 
-// refs renders uses as "kind qualifier.name (alias) line from".
+// refs renders uses as "kind qualifier|name|alias line from [type]".
 func refs(r *Result) string {
 	var b strings.Builder
 	for _, x := range r.Refs {
@@ -27,7 +27,11 @@ func refs(r *Result) string {
 		if x.From >= 0 {
 			from = r.Symbols[x.From].Qname
 		}
-		fmt.Fprintf(&b, "%s %s|%s|%s %d from=%s\n", x.Kind, x.Qualifier, x.Name, x.Alias, x.Line, from)
+		typ := ""
+		if x.Recv != "" {
+			typ = " type=" + x.Recv
+		}
+		fmt.Fprintf(&b, "%s %s|%s|%s %d from=%s%s\n", x.Kind, x.Qualifier, x.Name, x.Alias, x.Line, from, typ)
 	}
 	return b.String()
 }
@@ -108,9 +112,9 @@ function helper 35-39 parent=- exported=false | func helper[T any](v T) T |
 import |fmt| 4 from=-
 import |os/exec|osexec 5 from=-
 call fmt|Println| 29 from=Server.Start
-call s|run| 30 from=Server.Start
+call s|run| 30 from=Server.Start type=Server
 call osexec|Command| 33 from=Server.run
-call osexec.Command("true")|Run| 33 from=Server.run
+call osexec.Command("true")|Run| 33 from=Server.run type=()osexec.Command
 `)
 }
 
@@ -159,9 +163,9 @@ import .models|Item|It 4 from=-
 import pkg.sub|thing| 5 from=-
 inherit |Base| 10 from=Store
 inherit abc|ABC| 10 from=Store
-call self._items|append| 15 from=Store.add
+call self._items|append| 15 from=Store.add type=#Store>_items
 call |helper| 16 from=Store.add
-call os.path|join| 24 from=helper
+call os.path|join| 24 from=helper type=os.path
 call np|zeros| 24 from=helper
 `)
 }
@@ -174,7 +178,7 @@ func TestCommentQuotesAndBuiltins(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, "symbols", symbols(r), `function kind 5-5 parent=- exported=false | func kind(v any) string | kind is a source type ("directory", "github", ...).`)
-	check(t, "refs", refs(r), `call fmt|Sprint| 5 from=kind`)
+	check(t, "refs", refs(r), `call fmt|Sprint| 5 from=kind type=fmt`) // no import: fmt reads as a package-level name
 }
 
 // Grouped and multi-name package variables; generic calls and calls through

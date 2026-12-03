@@ -23,11 +23,13 @@ type Symbol struct {
 	StartLine, EndLine   int
 	Signature, Doc, Hash string
 	Exported             bool
+	Result               string // what calling it gives, or a variable's type (typenote's notation)
 }
 
-// Ref is one use of a name.
+// Ref is one use of a name, or a field (kind field).
 type Ref struct {
 	Kind, Name, Qualifier, Alias string
+	Recv                         string // a call through a value: the value's type; a field: its type
 	Line                         int
 }
 
@@ -217,9 +219,9 @@ func insertFile(ctx context.Context, tx *sql.Tx, projectID int64, u FileUpdate, 
 			parent = ids[s.Parent]
 		}
 		r, err := tx.ExecContext(ctx,
-			`INSERT INTO symbols (file_id, parent_id, kind, name, qname, start_line, end_line, signature, doc, body_hash, exported)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			fileID, parent, s.Kind, s.Name, s.Qname, s.StartLine, s.EndLine, s.Signature, s.Doc, s.Hash, s.Exported)
+			`INSERT INTO symbols (file_id, parent_id, kind, name, qname, start_line, end_line, signature, doc, body_hash, exported, result)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			fileID, parent, s.Kind, s.Name, s.Qname, s.StartLine, s.EndLine, s.Signature, s.Doc, s.Hash, s.Exported, s.Result)
 		if err != nil {
 			return err
 		}
@@ -229,8 +231,8 @@ func insertFile(ctx context.Context, tx *sql.Tx, projectID int64, u FileUpdate, 
 	}
 	for seq, r := range u.Refs {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO refs (file_id, seq, line, kind, name, qualifier, alias) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			fileID, seq, r.Line, r.Kind, r.Name, r.Qualifier, r.Alias); err != nil {
+			`INSERT INTO refs (file_id, seq, line, kind, name, qualifier, alias, recv) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			fileID, seq, r.Line, r.Kind, r.Name, r.Qualifier, r.Alias, r.Recv); err != nil {
 			return err
 		}
 	}

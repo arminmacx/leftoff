@@ -111,8 +111,19 @@ func (c *codeAPI) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// find: GET /api/v1/code/find?project=&q= — names containing q; with no
-// q, the most called (sure callers only).
+// codeKinds are the definitions each of the dashboard's kind chips shows;
+// a Python constant is a module variable.
+var codeKinds = map[string][]string{
+	"function": {"function"},
+	"method":   {"method"},
+	"types":    {"struct", "interface", "type", "class", "enum", "trait"},
+	"const":    {"const", "var"},
+}
+
+// find: GET /api/v1/code/find?project=&q=&kind= — definitions of kind (a
+// chip: function, method, types, const; none: any) whose name holds q;
+// with no q, the most called of them (sure callers only) and then the rest
+// in file order (constants aren't called; Go types rarely are).
 func (c *codeAPI) find(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	db, key, ok := c.open(r.Context(), w, q.Get("project"))
@@ -120,22 +131,37 @@ func (c *codeAPI) find(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
+	kinds := codeKinds[q.Get("kind")]
 	out := []codeSym{}
 	if q.Get("q") == "" {
-		top, err := db.TopCalled(r.Context(), key, codeTopLimit)
+		top, err := db.TopCalled(r.Context(), key, kinds, codeTopLimit)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		listed := map[int64]bool{}
 		for _, t := range top {
 			s := toCodeSym(t.Sym, false)
 			s.Sure, s.Total = t.Sure, t.Total
 			out = append(out, s)
+			listed[t.ID] = true
+		}
+		if len(out) < codeTopLimit {
+			rest, err := db.Search(r.Context(), key, "", kinds, codeTopLimit+len(listed))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			for _, s := range rest {
+				if !listed[s.ID] && len(out) < codeTopLimit {
+					out = append(out, toCodeSym(s, false))
+				}
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"list": "top", "items": out})
 		return
 	}
-	syms, err := db.Find(r.Context(), key, q.Get("q"), "", codeFindLimit)
+	syms, err := db.Search(r.Context(), key, q.Get("q"), kinds, codeFindLimit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

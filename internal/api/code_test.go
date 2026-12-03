@@ -20,7 +20,7 @@ func TestCodeRoutes(t *testing.T) {
 	h, s := newDashboard(t)
 	root := t.TempDir()
 	files := map[string]string{
-		"store/store.go": "package store\n\n// Open opens it.\nfunc Open() int { return helper() }\n\nfunc helper() int { return 1 }\n",
+		"store/store.go": "package store\n\n// Open opens it.\nfunc Open() int { return helper() }\n\nfunc helper() int { return 1 }\n\nconst Limit = 3\n\ntype Box struct{}\n",
 		"app/main.go":    "package main\n\nimport \"example.com/x/store\"\n\nfunc main() { store.Open(); store.Open() }\n",
 	}
 	for name, body := range files {
@@ -41,7 +41,7 @@ func TestCodeRoutes(t *testing.T) {
 	}
 	w := do(t, h, "GET", "/api/v1/code/status?project="+q, "")
 	json.Unmarshal(w.Body.Bytes(), &st)
-	if st.State != "ready" || st.Files != 2 || st.Symbols != 3 {
+	if st.State != "ready" || st.Files != 2 || st.Symbols != 5 {
 		t.Fatalf("status: %s", w.Body)
 	}
 	if w := do(t, h, "GET", "/api/v1/code/find?project="+q, ""); !strings.Contains(w.Body.String(), `"qname":"Open","path":"store/store.go","start":4,"end":4,"sure":2,"total":2`) {
@@ -49,6 +49,13 @@ func TestCodeRoutes(t *testing.T) {
 	}
 	if w := do(t, h, "GET", "/api/v1/code/find?project="+q+"&q=help", ""); !strings.Contains(w.Body.String(), `"qname":"helper"`) {
 		t.Fatalf("find: %s", w.Body)
+	}
+	// each kind chip lists its own kind, called or not
+	for kind, want := range map[string]string{"const": `"qname":"Limit"`, "types": `"qname":"Box"`, "function": `"qname":"helper"`} {
+		w := do(t, h, "GET", "/api/v1/code/find?project="+q+"&kind="+kind, "")
+		if !strings.Contains(w.Body.String(), want) || kind != "types" && strings.Contains(w.Body.String(), `"qname":"Box"`) {
+			t.Fatalf("kind %s: %s", kind, w.Body)
+		}
 	}
 	w = do(t, h, "GET", "/api/v1/code/symbol?project="+q+"&path=store/store.go&qname=Open&line=4", "")
 	var sym struct {

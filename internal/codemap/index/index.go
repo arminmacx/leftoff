@@ -297,10 +297,10 @@ func readFile(root, rel string, info fs.FileInfo, known map[string]codemap.FileS
 	u.HasError = res.HasError
 	for _, s := range res.Symbols {
 		u.Symbols = append(u.Symbols, codemap.Symbol{Kind: s.Kind, Name: s.Name, Qname: s.Qname, Parent: s.Parent,
-			StartLine: s.StartLine, EndLine: s.EndLine, Signature: s.Signature, Doc: s.Doc, Hash: s.BodyHash, Exported: s.Exported})
+			StartLine: s.StartLine, EndLine: s.EndLine, Signature: s.Signature, Doc: s.Doc, Hash: s.BodyHash, Exported: s.Exported, Result: s.Result})
 	}
 	for _, r := range res.Refs {
-		u.Refs = append(u.Refs, codemap.Ref{Kind: r.Kind, Name: r.Name, Qualifier: r.Qualifier, Alias: r.Alias, Line: r.Line})
+		u.Refs = append(u.Refs, codemap.Ref{Kind: r.Kind, Name: r.Name, Qualifier: r.Qualifier, Alias: r.Alias, Recv: r.Recv, Line: r.Line})
 	}
 	return result{update: u}
 }

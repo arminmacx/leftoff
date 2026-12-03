@@ -101,6 +101,14 @@ CREATE INDEX changes_by_project ON changes (project_id, at DESC);
 `, `
 -- go.mod's module path at the project root: imports of it reach the root package.
 ALTER TABLE projects ADD COLUMN go_module TEXT NOT NULL DEFAULT '';
+`, `
+-- Types (typenote's notation): the value a call is made through, a
+-- field's type (refs of kind field), what a function gives or a variable is.
+ALTER TABLE refs ADD COLUMN recv TEXT NOT NULL DEFAULT '';
+ALTER TABLE symbols ADD COLUMN result TEXT NOT NULL DEFAULT '';
+-- Files read before types were recorded are read again (their definitions
+-- are the same, so no change is recorded).
+UPDATE files SET hash = '', mtime_ns = 0;
 `}
 
 // Open opens (or creates) the code map in dataDir.

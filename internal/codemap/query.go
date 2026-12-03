@@ -27,6 +27,7 @@ type Sym struct {
 	Signature, Doc    string
 	Start, End        int
 	Exported          bool
+	Result            string // what calling it gives, or a variable's type (typenote's notation)
 }
 
 // Use is one place a definition is used (a caller), or one definition a
@@ -45,16 +46,17 @@ type ref struct {
 	path, lang              string
 	line                    int
 	kind, name, qual, alias string
+	recv                    string // a call through a value: the value's type (typenote's notation)
 }
 
-const symCols = `s.id, s.file_id, f.path, f.lang, s.kind, s.name, s.qname, s.signature, s.doc, s.start_line, s.end_line, s.exported`
+const symCols = `s.id, s.file_id, f.path, f.lang, s.kind, s.name, s.qname, s.signature, s.doc, s.start_line, s.end_line, s.exported, s.result`
 
 func scanSyms(rows *sql.Rows) ([]Sym, error) {
 	defer rows.Close()
 	var out []Sym
 	for rows.Next() {
 		var s Sym
-		if err := rows.Scan(&s.ID, &s.FileID, &s.Path, &s.Lang, &s.Kind, &s.Name, &s.Qname, &s.Signature, &s.Doc, &s.Start, &s.End, &s.Exported); err != nil {
+		if err := rows.Scan(&s.ID, &s.FileID, &s.Path, &s.Lang, &s.Kind, &s.Name, &s.Qname, &s.Signature, &s.Doc, &s.Start, &s.End, &s.Exported, &s.Result); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -209,6 +211,12 @@ func enclosingIn(syms []Sym, line int) *Sym {
 // Callers lists where s is used (called, or inherited from), surest first,
 // at most limit, and how many there are in all.
 func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, int, error) {
+	return d.callers(ctx, key, s, limit, nil)
+}
+
+// callers is Callers working out types with rv, shared across questions
+// (nil: its own).
+func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *resolver) ([]Use, int, error) {
 	kinds := "'call'"
 	if isTypeKind(s.Kind) {
 		kinds = "'call', 'inherit'" // a class is used by calling (constructing) it or inheriting from it
@@ -225,7 +233,7 @@ func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, 
 		defer rows.Close()
 		for rows.Next() {
 			var r ref
-			if err := rows.Scan(&r.fileID, &r.path, &r.lang, &r.line, &r.kind, &r.name, &r.qual, &r.alias); err != nil {
+			if err := rows.Scan(&r.fileID, &r.path, &r.lang, &r.line, &r.kind, &r.name, &r.qual, &r.alias, &r.recv); err != nil {
 				return err
 			}
 			cands = append(cands, r)
@@ -236,7 +244,7 @@ func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, 
 		}
 		return rows.Err()
 	}
-	const cols = `SELECT r.file_id, f.path, f.lang, r.line, r.kind, r.name, r.qualifier, r.alias
+	const cols = `SELECT r.file_id, f.path, f.lang, r.line, r.kind, r.name, r.qualifier, r.alias, r.recv
 		FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id`
 	if err := scan(d.db.QueryContext(ctx, cols+` WHERE r.name = ? AND p.key = ? AND r.kind IN (`+kinds+`)`, s.Name, key)); err != nil {
 		return nil, 0, err
@@ -261,13 +269,16 @@ func (d *DB) Callers(ctx context.Context, key string, s Sym, limit int) ([]Use, 
 	if err != nil {
 		return nil, 0, err
 	}
+	if rv == nil {
+		rv = d.resolver(ctx, key, goMod)
+	}
 	var uses []Use
 	for _, r := range cands {
 		in := enclosingIn(symsOf[r.fileID], r.line)
 		if in != nil && in.ID == s.ID && r.kind == "call" && r.qual == "" && s.Lang == "python" {
 			continue // a Python function's own name inside it: recursion, not a caller to list
 		}
-		c := certainty(s, same, r, importsOf[r.fileID], in, goMod)
+		c := rv.certainty(s, same, r, importsOf[r.fileID], in)
 		if c == "" {
 			continue // reaches another definition of that name
 		}
@@ -294,7 +305,7 @@ const MaxCandidates = 3
 // targets ("get (48 possible)"); and the names it calls outside the
 // project (libraries), each once.
 func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, outside []string, err error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT line, kind, name, qualifier, alias FROM refs
+	rows, err := d.db.QueryContext(ctx, `SELECT line, kind, name, qualifier, alias, recv FROM refs
 		WHERE file_id = ? AND kind = 'call' AND line BETWEEN ? AND ? ORDER BY seq`, s.FileID, s.Start, s.End)
 	if err != nil {
 		return nil, nil, nil, err
@@ -302,7 +313,7 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 	var refs []ref
 	for rows.Next() {
 		r := ref{fileID: s.FileID, path: s.Path, lang: s.Lang}
-		if err := rows.Scan(&r.line, &r.kind, &r.name, &r.qual, &r.alias); err != nil {
+		if err := rows.Scan(&r.line, &r.kind, &r.name, &r.qual, &r.alias, &r.recv); err != nil {
 			rows.Close()
 			return nil, nil, nil, err
 		}
@@ -322,6 +333,7 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	rv := d.resolver(ctx, key, goMod)
 	byName := map[string][]Sym{}
 	seen := map[string]bool{}
 	for _, r := range refs {
@@ -346,7 +358,7 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 			if t.ID == s.ID {
 				continue // recursion
 			}
-			if c := certainty(t, targets, r, imps, in, goMod); c != "" {
+			if c := rv.certainty(t, targets, r, imps, in); c != "" {
 				reached = append(reached, Use{Path: r.path, Line: r.line, Certainty: c, Target: &t})
 			}
 		}
@@ -595,7 +607,8 @@ type Called struct {
 	Sure, Total int // callers written in the code or worked out; all callers, maybes included
 }
 
-// TopCalled lists the project's most called functions, methods and types,
+// TopCalled lists the project's most called definitions of the given kinds
+// (none: functions, methods and types),
 // counting only sure callers (a call through a value of unknown type
 // doesn't count), and leaving test files out on both sides: definitions
 // in them, and calls from them (test helpers, or code only tests call,
@@ -604,11 +617,15 @@ type Called struct {
 // the definitions whose names are called most (at most TopPerName of each
 // name, so a name many types share can't fill the list), for at most
 // TopBudget; it returns what it counted by then.
-func (d *DB) TopCalled(ctx context.Context, key string, limit int) ([]Called, error) {
+func (d *DB) TopCalled(ctx context.Context, key string, kinds []string, limit int) ([]Called, error) {
+	kindOK, kindArgs := kindFilter(kinds)
+	if kinds == nil {
+		kindOK, kindArgs = "s.kind NOT IN ('const', 'var')", nil
+	}
 	rows, err := d.db.QueryContext(ctx, `SELECT r.name FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id
-		WHERE p.key = ?1 AND r.kind IN ('call', 'inherit') AND r.name IN (SELECT s.name FROM symbols s JOIN files sf ON sf.id = s.file_id
-			JOIN projects sp ON sp.id = sf.project_id WHERE sp.key = ?1 AND s.kind NOT IN ('const', 'var'))
-		GROUP BY r.name ORDER BY count(*) DESC, r.name LIMIT ?2`, key, limit*TopCandidates)
+		WHERE p.key = ? AND r.kind IN ('call', 'inherit') AND r.name IN (SELECT s.name FROM symbols s JOIN files sf ON sf.id = s.file_id
+			JOIN projects sp ON sp.id = sf.project_id WHERE sp.key = ? AND `+kindOK+`)
+		GROUP BY r.name ORDER BY count(*) DESC, r.name LIMIT ?`, append(append([]any{key, key}, kindArgs...), limit*TopCandidates)...)
 	if err != nil {
 		return nil, err
 	}
@@ -629,6 +646,7 @@ func (d *DB) TopCalled(ctx context.Context, key string, limit int) ([]Called, er
 	defer cancel()
 	var out []Called
 	late := func(err error) bool { return err != nil && bctx.Err() != nil && ctx.Err() == nil } // the budget ran out: keep what's counted
+	var rv *resolver
 names:
 	for _, name := range names {
 		defs, err := d.byName(bctx, key, name)
@@ -643,11 +661,21 @@ names:
 			if taken == TopPerName {
 				break
 			}
-			if s.Kind == "const" || s.Kind == "var" || IsTestPath(s.Path) {
+			if !kindIn(s.Kind, kinds) || IsTestPath(s.Path) {
 				continue
 			}
 			taken++
-			uses, _, err := d.Callers(bctx, key, s, maxCount)
+			if rv == nil {
+				goMod, err := d.goModule(bctx, key)
+				if late(err) {
+					break names
+				}
+				if err != nil {
+					return nil, err
+				}
+				rv = d.resolver(bctx, key, goMod) // one for all: what it reads about types is read once
+			}
+			uses, _, err := d.callers(bctx, key, s, maxCount, rv)
 			if late(err) {
 				break names
 			}
@@ -675,6 +703,59 @@ names:
 	}
 	return out, nil
 }
+
+// kindFilter is an SQL condition on s.kind for these kinds (none: any).
+func kindFilter(kinds []string) (string, []any) {
+	if len(kinds) == 0 {
+		return "1", nil
+	}
+	args := make([]any, len(kinds))
+	for i, k := range kinds {
+		args[i] = k
+	}
+	return "s.kind IN (" + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + ")", args
+}
+
+// kindIn: kind is one of kinds; with none, a callable kind (not a constant or variable).
+func kindIn(kind string, kinds []string) bool {
+	if kinds == nil {
+		return kind != "const" && kind != "var"
+	}
+	for _, k := range kinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// Search lists the project's definitions of the given kinds (none: any)
+// whose name holds text, the exact name first, then the shortest names.
+// With no text it lists them in file order, test files left out.
+func (d *DB) Search(ctx context.Context, key, text string, kinds []string, limit int) ([]Sym, error) {
+	kindOK, kindArgs := kindFilter(kinds)
+	text = strings.TrimSpace(text)
+	order, match, args := "f.path, s.start_line", "NOT ("+testFileSQL+")", []any{key}
+	if text != "" {
+		order = "(s.name = ? OR s.qname = ?) DESC, length(s.qname), f.path, s.start_line"
+		match = "instr(lower(s.qname), lower(?)) > 0"
+		args = append(args, text)
+	}
+	args = append(args, kindArgs...)
+	if text != "" {
+		args = append(args, text, text)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND `+match+` AND `+kindOK+` ORDER BY `+order+` LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanSyms(rows)
+}
+
+// testFileSQL matches f.path of a test file, as IsTestPath does.
+const testFileSQL = `f.path LIKE '%\_test.go' ESCAPE '\' OR f.path LIKE '%\_test.py' ESCAPE '\' OR f.path LIKE 'test\_%.py' ESCAPE '\'
+	OR f.path LIKE '%/test\_%.py' ESCAPE '\' OR f.path LIKE 'test/%' OR f.path LIKE '%/test/%' OR f.path LIKE 'tests/%' OR f.path LIKE '%/tests/%'`
 
 // IsTestPath reports whether a project path is a test file: Go's
 // _test.go, Python's test_*.py and *_test.py, and anything in a test or

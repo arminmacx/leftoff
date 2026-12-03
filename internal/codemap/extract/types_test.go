@@ -1,0 +1,172 @@
+package extract
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// typed renders what a file says about types: each call through a value
+// with the value's type, each function's or variable's result, each field.
+func typed(r *Result) string {
+	var b strings.Builder
+	for _, s := range r.Symbols {
+		if s.Result != "" {
+			fmt.Fprintf(&b, "result %s = %s\n", s.Qname, s.Result)
+		}
+	}
+	for _, x := range r.Refs {
+		switch {
+		case x.Kind == "field":
+			fmt.Fprintf(&b, "field %s.%s = %s\n", x.Qualifier, x.Name, x.Recv)
+		case x.Kind == "call" && x.Recv != "":
+			fmt.Fprintf(&b, "call %d %s.%s on %s\n", x.Line, x.Qualifier, x.Name, x.Recv)
+		}
+	}
+	return b.String()
+}
+
+func TestGoTypes(t *testing.T) {
+	src := `package a
+
+import (
+	"os/exec"
+	st "example.com/x/store"
+)
+
+type Server struct {
+	db    *st.DB
+	cache Cache
+	*Base
+	name  string
+}
+
+var Default = &Server{}
+
+func New() (*Server, error) { return &Server{}, nil }
+
+func (s *Server) Run(c Cache, w *st.Writer) {
+	s.db.Close()
+	s.cache.Get()
+	c.Get()
+	w.Flush()
+	srv, err := New()
+	srv.Run(nil, nil)
+	err.Error()
+	db := st.Open()
+	db.Query()
+	b := &Box{}
+	b.Fill()
+	n := new(Box)
+	n.Fill()
+	exec.Command("x").Run()
+	Default.Run(nil, nil)
+	s.Base.Hello()
+	s.db.Tx().Commit()
+	for _, it := range items {
+		it.Do()
+	}
+	if s := other(); true {
+		s.Shadowed()
+	}
+	s.After()
+	func() { db.Query() }()
+	var v Cache = c
+	v.Get()
+}
+`
+	r, err := File("a/a.go", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "types", typed(r), `
+result Default = Server
+result New = Server
+field Server.db = st.DB
+field Server.cache = Cache
+field Server.Base = Base
+call 20 s.db.Close on Server>db
+call 21 s.cache.Get on Server>cache
+call 22 c.Get on Cache
+call 23 w.Flush on st.Writer
+call 25 srv.Run on ()New
+call 28 db.Query on ()st.Open
+call 30 b.Fill on Box
+call 32 n.Fill on Box
+call 33 exec.Command("x").Run on ()exec.Command
+call 34 Default.Run on Default
+call 35 s.Base.Hello on Server>Base
+call 36 s.db.Tx on Server>db
+call 36 s.db.Tx().Commit on Server>db>()Tx
+call 41 s.Shadowed on ()other
+call 43 s.After on Server
+call 44 db.Query on ()st.Open
+call 46 v.Get on Cache
+`)
+}
+
+func TestPythonTypes(t *testing.T) {
+	src := `import os
+import app.models as m
+from app.repo import Repo
+
+class Service(Base):
+    cache: Cache
+    limit = 3
+
+    def __init__(self, repo: Repo, opt: Optional[Opt] = None, *args):
+        self.repo = repo
+        self.store = m.Store()
+        self.log = make_log()
+
+    def run(self, other: 'Service') -> 'Result':
+        self.repo.save()
+        self.store.flush()
+        self.cache.get()
+        other.run(None)
+        r = Repo()
+        r.save()
+        res = self.run(other)
+        res.show()
+        for item in self.items():
+            item.do()
+        [x.y() for x in []]
+        os.path.join("a")
+        self.helper()
+
+    @staticmethod
+    def build(conf):
+        conf.load()
+
+def make() -> Service:
+    s = Service(None)
+    s.run(s)
+    return s
+
+default = make()
+`
+	r, err := File("app/service.py", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "types", typed(r), `
+result Service.run = Result
+result make = Service
+result default = ()make
+field Service.cache = Cache
+field Service.repo = Repo
+field Service.store = ()m.Store
+field Service.log = ()make_log
+call 15 self.repo.save on #Service>repo
+call 16 self.store.flush on #Service>store
+call 17 self.cache.get on #Service>cache
+call 18 other.run on Service
+call 20 r.save on ()Repo
+call 21 self.run on #Service
+call 22 res.show on #Service>()run
+call 23 self.items on #Service
+call 26 os.path.join on os.path
+call 27 self.helper on #Service
+call 35 s.run on ()Service
+`)
+}

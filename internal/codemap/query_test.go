@@ -104,27 +104,27 @@ func TestQueriesGo(t *testing.T) {
 		t.Fatalf("find: %+v", open)
 	}
 	same(t, "callers of store.Open", callers(t, db, key, open), "app/main.go:9 in main (worked out)")
-	same(t, "callers of DB.Close", callers(t, db, key, one(t, db, key, "DB.Close", "store/store.go")), "app/main.go:10 in main (unclear)")
+	same(t, "callers of DB.Close", callers(t, db, key, one(t, db, key, "DB.Close", "store/store.go")), "app/main.go:10 in main (worked out)") // db is what store.Open gives
 	same(t, "callers of app helper", callers(t, db, key, one(t, db, key, "helper", "app/util.go")), "app/util.go:3 in run (written)")
 	same(t, "callers of store helper", callers(t, db, key, one(t, db, key, "helper", "store/store.go")), "")
 	same(t, "callers of other.Close", callers(t, db, key, one(t, db, key, "Close", "other/other.go")), "")
 	same(t, "calls of main", calls(t, db, key, one(t, db, key, "main", "app/main.go")), `
 run app/util.go (written)
 Open store/store.go (worked out)
-DB.Close store/store.go (unclear)
+DB.Close store/store.go (worked out)
 outside: fmt.Println`)
 }
 
-// Most called counts only sure callers: a call through a value doesn't count.
+// Most called counts only sure callers: a call through a value of unknown type doesn't count.
 func TestTopCalled(t *testing.T) {
 	db, key := mapOf(t, map[string]string{
 		"store/store.go":      "package store\n\ntype DB struct{}\n\nfunc Open() *DB { return &DB{} }\n\nfunc (d *DB) Close() {}\n",
-		"app/main.go":         "package main\n\nimport \"example.com/x/store\"\n\nfunc main() {\n\tdb := store.Open()\n\tdb.Close()\n\trun()\n\trun()\n}\n\nfunc run() {}\n",
+		"app/main.go":         "package main\n\nimport \"example.com/x/store\"\n\nfunc main() {\n\tdb := store.Open()\n\tdb.Close()\n\trun()\n\trun()\n}\n\nfunc run() {}\n\nfunc shut(c interface{ Close() }) { c.Close() }\n",
 		"store/store_test.go": "package store\n\nfunc mk() {}\n\nfunc TestA() { mk(); mk(); mk() }\n", // a test helper: left out
 		"app/fixture.go":      "package main\n\nfunc fixture() {}\n",                                  // called only from a test: left out
 		"app/main_test.go":    "package main\n\nfunc TestM() { fixture(); fixture(); run() }\n",       // and its call to run doesn't count
 	})
-	top, err := db.TopCalled(context.Background(), key, 10)
+	top, err := db.TopCalled(context.Background(), key, nil, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,9 +132,34 @@ func TestTopCalled(t *testing.T) {
 	for _, c := range top {
 		got = append(got, fmt.Sprintf("%s %d/%d", c.Qname, c.Sure, c.Total))
 	}
-	if strings.Join(got, ", ") != "run 2/2, Open 1/1" {
+	if strings.Join(got, ", ") != "run 2/2, DB.Close 1/2, Open 1/1" {
 		t.Fatalf("top called: %v", got)
 	}
+}
+
+// Search finds by part of a name, exact names first, only the kinds asked for;
+// with no text it lists them in file order without test files.
+func TestSearch(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"a/a.go":      "package a\n\nconst Max = 1\n\nfunc MaxOf() {}\n\nfunc Max2() {}\n",
+		"a/a_test.go": "package a\n\nconst MaxT = 2\n",
+	})
+	ctx := context.Background()
+	names := func(text string, kinds []string) string {
+		syms, err := db.Search(ctx, key, text, kinds, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, s := range syms {
+			out = append(out, s.Qname)
+		}
+		return strings.Join(out, " ")
+	}
+	same(t, "search max", names("max", nil), "Max Max2 MaxT MaxOf")
+	same(t, "search Max, exact first", names("Max", nil), "Max Max2 MaxT MaxOf")
+	same(t, "functions only", names("max", []string{"function"}), "Max2 MaxOf")
+	same(t, "constants, no text", names("", []string{"const", "var"}), "Max")
 }
 
 // At tells same-named definitions in one file apart by their line.
@@ -207,4 +232,69 @@ outside: os.path.join`)
 	if syms, _ := db.Find(context.Background(), key, "save", "other.py", 1); len(syms) != 1 || syms[0].Path != "other.py" {
 		t.Errorf("the limit came before the file: %v", syms)
 	}
+}
+
+// A call through a value whose type is known reaches that type's method:
+// through a parameter, a field, a function's result, a variable. Through a
+// library's type it stays unclear (the type may be an interface a project
+// type meets), as through a value of unknown type.
+func TestQueriesGoTypes(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"go.mod":         "module example.com/x\n\ngo 1.22\n",
+		"store/store.go": "package store\n\ntype DB struct{}\n\nfunc Open() *DB { return &DB{} }\n\nfunc (d *DB) Close() {}\n\nfunc (d *DB) Tx() *Tx { return nil }\n\ntype Tx struct{}\n\nfunc (t *Tx) Close() {}\n",
+		"app/app.go": "package app\n\nimport (\n\t\"database/sql\"\n\t\"example.com/x/store\"\n)\n\ntype App struct {\n\tdb *store.DB\n\traw *sql.DB\n}\n\n" +
+			"func (a *App) Stop(db *store.DB) {\n\ta.db.Close()\n\tdb.Tx().Close()\n\ta.raw.Close()\n}\n\nfunc vague(c interface{ Close() }) { c.Close() }\n",
+	})
+	same(t, "callers of DB.Close", callers(t, db, key, one(t, db, key, "DB.Close", "store/store.go")), `
+app/app.go:14 in App.Stop (worked out)
+app/app.go:16 in App.Stop (unclear)
+app/app.go:19 in vague (unclear)`)
+	same(t, "callers of Tx.Close", callers(t, db, key, one(t, db, key, "Tx.Close", "store/store.go")), `
+app/app.go:15 in App.Stop (worked out)
+app/app.go:16 in App.Stop (unclear)
+app/app.go:19 in vague (unclear)`)
+	same(t, "calls of App.Stop", calls(t, db, key, one(t, db, key, "App.Stop", "app/app.go")), `
+DB.Close store/store.go (worked out)
+DB.Tx store/store.go (worked out)
+Tx.Close store/store.go (worked out)`)
+}
+
+func TestQueriesPythonTypes(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"pkg/__init__.py": "",
+		"pkg/repo.py":     "class Repo:\n    def save(self):\n        pass\n\n\nclass Cache:\n    def save(self):\n        pass\n",
+		"pkg/svc.py": "import io\nimport requests\nfrom .repo import Repo\n\n\nclass Service:\n    def __init__(self, repo: Repo, out: io.StringIO):\n        self.repo = repo\n        self.http = requests.Session()\n        out.close()\n\n" +
+			"    def run(self) -> 'Service':\n        self.repo.save()\n        self.http.close()\n        self.done()\n        return self\n\n    def done(self):\n        pass\n\n    def close(self):\n        pass\n\n\n" +
+			"def main(x):\n    Service(Repo()).run().done()\n    x.save()\n",
+	})
+	same(t, "callers of Repo.save", callers(t, db, key, one(t, db, key, "Repo.save", "pkg/repo.py")), `
+pkg/svc.py:13 in Service.run (worked out)
+pkg/svc.py:27 in main (unclear)`)
+	same(t, "callers of Cache.save", callers(t, db, key, one(t, db, key, "Cache.save", "pkg/repo.py")), "pkg/svc.py:27 in main (unclear)")
+	same(t, "callers of Service.done", callers(t, db, key, one(t, db, key, "Service.done", "pkg/svc.py")), `
+pkg/svc.py:15 in Service.run (worked out)
+pkg/svc.py:26 in main (worked out)`)
+	// out is a library's class: not this one's close. self.http is what a
+	// library's call gave: anything (pickle.load can give a project object).
+	same(t, "callers of Service.close", callers(t, db, key, one(t, db, key, "Service.close", "pkg/svc.py")), "pkg/svc.py:14 in Service.run (unclear)")
+}
+
+// In Python a call through self can reach a subclass's override: those stay listed.
+func TestQueriesPythonOverride(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"m.py": "class Base:\n    def run(self):\n        self.save()\n\n    def save(self):\n        pass\n\n\nclass Item(Base):\n    def save(self):\n        pass\n\n\nclass Deeper(Item):\n    def save(self):\n        pass\n",
+	})
+	same(t, "callers of Item.save", callers(t, db, key, one(t, db, key, "Item.save", "m.py")), "m.py:3 in Base.run (unclear)")
+	same(t, "callers of Deeper.save", callers(t, db, key, one(t, db, key, "Deeper.save", "m.py")), "m.py:3 in Base.run (unclear)")
+	same(t, "callers of Base.save", callers(t, db, key, one(t, db, key, "Base.save", "m.py")), "m.py:3 in Base.run (worked out)") // the class's own, as before types
+}
+
+// A project class that comes from a library's class may be what a value of
+// that library type holds.
+func TestQueriesPythonLibraryBase(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"m.py": "import io\n\n\nclass Buf(io.StringIO):\n    def close(self):\n        pass\n\n\nclass Other:\n    def close(self):\n        pass\n\n\ndef shut(out: io.StringIO):\n    out.close()\n",
+	})
+	same(t, "callers of Buf.close", callers(t, db, key, one(t, db, key, "Buf.close", "m.py")), "m.py:15 in shut (unclear)")
+	same(t, "callers of Other.close", callers(t, db, key, one(t, db, key, "Other.close", "m.py")), "")
 }
