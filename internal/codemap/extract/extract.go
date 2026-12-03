@@ -247,14 +247,28 @@ func File(path string, src []byte) (*Result, error) {
 			refs[i].ref.Recv = types.recv[spanOf(refs[i].node)]
 		}
 	}
-	seenField := map[[2]string]bool{}
+	// A field's type: what all its assignments agree on (None aside).
+	fieldType, fieldAt := map[[2]string]string{}, map[[2]string]*field{}
+	for i, f := range types.fields {
+		k := [2]string{f.owner, f.name}
+		old, ok := fieldType[k]
+		switch {
+		case !ok || old == noValue:
+			fieldType[k], fieldAt[k] = f.typ, &types.fields[i]
+		case f.typ != old && f.typ != noValue:
+			fieldType[k] = ""
+		}
+	}
 	for _, f := range types.fields {
-		if k := [2]string{f.owner, f.name}; f.typ != "" && !seenField[k] { // the first typed assignment says it
-			seenField[k] = true
+		k := [2]string{f.owner, f.name}
+		if at := fieldAt[k]; at == nil || at.node != f.node || at.name != f.name {
+			continue // once per field, where it's first assigned
+		}
+		if typ := fieldType[k]; typ != "" && typ != noValue {
 			refs = append(refs, struct {
 				node *gts.Node
 				ref  Ref
-			}{f.node, Ref{Kind: "field", Name: f.name, Qualifier: f.owner, Recv: f.typ, Line: int(f.node.StartPoint().Row) + 1}})
+			}{f.node, Ref{Kind: "field", Name: f.name, Qualifier: f.owner, Recv: typ, Line: int(f.node.StartPoint().Row) + 1}})
 		}
 	}
 

@@ -288,6 +288,9 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 		}
 		uses = append(uses, u)
 	}
+	if rv.err != nil {
+		return nil, 0, rv.err // a read failed while working out types
+	}
 	sortUses(uses)
 	total := len(uses)
 	if len(uses) > limit {
@@ -385,6 +388,9 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 				}
 			}
 		}
+	}
+	if rv.err != nil {
+		return nil, nil, nil, rv.err // a read failed while working out types
 	}
 	sortUses(uses)
 	return uses, vague, outside, nil
@@ -753,9 +759,12 @@ func (d *DB) Search(ctx context.Context, key, text string, kinds []string, limit
 	return scanSyms(rows)
 }
 
-// testFileSQL matches f.path of a test file, as IsTestPath does.
-const testFileSQL = `f.path LIKE '%\_test.go' ESCAPE '\' OR f.path LIKE '%\_test.py' ESCAPE '\' OR f.path LIKE 'test\_%.py' ESCAPE '\'
-	OR f.path LIKE '%/test\_%.py' ESCAPE '\' OR f.path LIKE 'test/%' OR f.path LIKE '%/test/%' OR f.path LIKE 'tests/%' OR f.path LIKE '%/tests/%'`
+// testFileSQL matches f.path of a test file, as IsTestPath does: GLOB
+// keeps case (LIKE doesn't), and test_*.py is matched on the file's name
+// (the path after its last /).
+const testFileSQL = `f.path GLOB '*_test.go' OR f.path GLOB '*_test.py'
+	OR substr(f.path, length(rtrim(f.path, replace(f.path, '/', ''))) + 1) GLOB 'test_*.py'
+	OR f.path GLOB 'test/*' OR f.path GLOB '*/test/*' OR f.path GLOB 'tests/*' OR f.path GLOB '*/tests/*'`
 
 // IsTestPath reports whether a project path is a test file: Go's
 // _test.go, Python's test_*.py and *_test.py, and anything in a test or

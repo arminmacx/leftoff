@@ -10,12 +10,17 @@ import (
 )
 
 // What a recorded type (typenote's notation: T, pkg.T, #Q, ()X, >f, >()m)
-// means: one of the project's types, a type from outside the project (a
-// library's), or neither when it isn't known.
+// means: one of the project's types, or nil when it isn't known. A
+// library's type counts as not known: in Go it may be an interface a
+// project type meets (io.Reader), in Python an annotation (Any, Iterable,
+// a Protocol) or a library class a project value is passed as.
 type typeOf struct {
-	sym     *Sym
-	outside string // a library's type: its name
+	sym *Sym
 }
+
+// pyProtocol is the base that makes a Python class structural
+// (typing.Protocol): classes that don't inherit from it can stand for it.
+const pyProtocol = "Protocol"
 
 // typeDepth bounds the steps one type follows across definitions (a
 // function that returns what it calls, a field of its own type).
@@ -39,7 +44,6 @@ type resolver struct {
 	imports  map[int64][]ref
 	byName   map[string][]Sym
 	cache    map[string]typeOf
-	dirs     map[string]bool      // the project's folders (Go packages) and Python modules
 	pyBases  map[pyClass][]string // loadPyBases
 	pyByName map[string][]pyClass
 	inherit  map[string]bool // inherits' answers
@@ -52,22 +56,16 @@ func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
 }
 
 // certainty is certainty() with types: a call through a value whose type
-// is known reaches that type's method (worked out) and no other; through
-// a library's class, none of the project's unless its class comes from
-// that one (Python only: in Go a library's type may be an interface that a
-// project type meets, and the code map can't tell). When the type has no method of
-// that name (inherited, embedded, an interface's), the call is decided as
-// before. In Python a subclass may override the method, so with an
-// override in the project every one of them stays unclear.
+// is one of the project's reaches that type's method (worked out) and no
+// other. When the type has no method of that name (inherited, embedded, an
+// interface's), or isn't known, the call is decided as before. In Python a
+// subclass may override the method and any class may stand for a
+// Protocol, so then every one of them stays as before (unclear).
 func (rv *resolver) certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) string {
 	if r.kind == "call" && r.recv != "" {
 		rv.imports[r.fileID] = imps
 		t := rv.resolve(where{r.fileID, r.path, r.lang}, r.recv, 0)
 		switch {
-		case t.outside != "":
-			if s.Lang == "python" && !rv.inherits(s, t.outside, 0) {
-				return ""
-			}
 		case t.sym != nil && rv.overridden(*t.sym, s, same):
 		case t.sym != nil:
 			if owns(*t.sym, s) {
@@ -110,7 +108,7 @@ func (rv *resolver) resolve(w where, expr string, depth int) typeOf {
 	t := rv.base(w, parts[0], depth)
 	for _, step := range parts[1:] {
 		if t.sym == nil {
-			return typeOf{} // a library value's field or method result may hold anything, the project's too
+			return typeOf{}
 		}
 		t = rv.step(*t.sym, step, depth)
 	}
@@ -132,7 +130,7 @@ func (rv *resolver) base(w where, b string, depth int) typeOf {
 		t := rv.name(w, strings.TrimPrefix(b, typenote.Call))
 		switch {
 		case t.sym == nil:
-			return typeOf{} // a library's function may give back anything (pickle.load), a library's class can't be told from one
+			return typeOf{}
 		case isTypeDef(t.sym.Kind):
 			return t // a class or a conversion: an instance
 		case t.sym.Kind == "function" || t.sym.Kind == "method":
@@ -143,7 +141,7 @@ func (rv *resolver) base(w where, b string, depth int) typeOf {
 	t := rv.name(w, b)
 	switch {
 	case t.sym == nil || isTypeDef(t.sym.Kind):
-		return t // a library's name as a type (an annotation, a Go type) is its type
+		return t
 	case t.sym.Kind == "var" || t.sym.Kind == "const":
 		return rv.resolve(whereOf(*t.sym), t.sym.Result, depth+1)
 	}
@@ -204,10 +202,7 @@ func (rv *resolver) name(w where, n string) typeOf {
 					return typeOf{sym: &s}
 				}
 			}
-			if rv.inProject(func(dir string) bool { return goImportReaches(im.name, dir, rv.goMod) }) {
-				return typeOf{}
-			}
-			return typeOf{outside: name}
+			return typeOf{}
 		}
 	case "python":
 		module := "" // the module N is looked up in
@@ -250,10 +245,6 @@ func (rv *resolver) name(w where, n string) typeOf {
 				return typeOf{sym: &s}
 			}
 		}
-		if rv.inProject(func(mod string) bool { return pyImportReaches(module, w.path, mod) }) {
-			return typeOf{}
-		}
-		return typeOf{outside: name}
 	}
 	return typeOf{}
 }
@@ -284,38 +275,8 @@ func (rv *resolver) importsOf(fileID int64) ([]ref, error) {
 	return m[fileID], nil
 }
 
-// inProject: one of the project's Go packages (folders) or Python modules matches.
-func (rv *resolver) inProject(match func(string) bool) bool {
-	if rv.dirs == nil {
-		rv.dirs = map[string]bool{}
-		rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT f.path, f.lang FROM files f JOIN projects p ON p.id = f.project_id WHERE p.key = ?`, rv.key)
-		if err != nil {
-			rv.err = err
-			return true // not known: never call a project's own code a library's
-		}
-		for rows.Next() {
-			var p, lang string
-			if rows.Scan(&p, &lang) == nil {
-				switch lang {
-				case "go":
-					rv.dirs[path.Dir(p)] = true
-				case "python":
-					rv.dirs[pyModule(p)] = true
-				}
-			}
-		}
-		rows.Close()
-	}
-	for d := range rv.dirs {
-		if match(d) {
-			return true
-		}
-	}
-	return false
-}
-
-// overridden: in Python, one of the same-named methods (s among them) is
-// in a class that inherits from t.
+// overridden: in Python, t is a Protocol, or one of the same-named methods
+// (s among them) is in a class that inherits from t.
 func (rv *resolver) overridden(t, s Sym, same []Sym) bool {
 	if t.Lang != "python" {
 		return false // Go: a method set is fixed by the type
@@ -324,8 +285,11 @@ func (rv *resolver) overridden(t, s Sym, same []Sym) bool {
 	if v, ok := rv.override[key]; ok {
 		return v
 	}
-	v := false
+	v := rv.loadPyBases() == nil && rv.inheritsAt(pyClass{t.FileID, t.Qname}, pyProtocol, 0)
 	for _, m := range append([]Sym{s}, same...) {
+		if v {
+			break
+		}
 		if m.Kind == "method" && m.Lang == "python" && rv.inherits(m, t.Name, 0) {
 			v = true
 			break

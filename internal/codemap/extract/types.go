@@ -35,6 +35,7 @@ type typeInfo struct {
 
 // scope is a block's local names and their types ("" when not known: a
 // known local of unknown type must not be taken for a package-level name).
+// A name given two types is not known; None (noValue) gives none.
 type scope struct {
 	names map[string]string
 	up    *scope
@@ -45,6 +46,9 @@ func (s *scope) child() *scope { return &scope{names: map[string]string{}, up: s
 func (s *scope) lookup(name string) (string, bool) {
 	for at := s; at != nil; at = at.up {
 		if t, ok := at.names[name]; ok {
+			if t == noValue {
+				t = ""
+			}
 			return t, true
 		}
 	}
@@ -52,10 +56,21 @@ func (s *scope) lookup(name string) (string, bool) {
 }
 
 func (s *scope) define(name, typ string) {
-	if name != "" && name != "_" {
+	if name == "" || name == "_" {
+		return
+	}
+	old, ok := s.names[name]
+	switch {
+	case !ok || old == noValue:
 		s.names[name] = typ
+	case typ != old && typ != noValue:
+		s.names[name] = "" // it holds one or the other
 	}
 }
+
+// noValue is the type of Python's None: an assignment of it says nothing
+// about what else the name holds (x = None, later x = Repo()).
+const noValue = "\x00none"
 
 // typer reads types from one file's tree.
 type typer struct {
@@ -279,15 +294,15 @@ func (t *typer) goWalk(n *gts.Node, sc *scope) {
 	case "block", "if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement",
 		"expression_case", "type_case", "communication_case", "default_case":
 		inner := sc.child()
-		for _, c := range t.named(n) {
-			t.goWalk(c, inner)
-		}
 		if t.kind(n) == "type_switch_statement" { // switch v := x.(type): v's type differs per case
 			if a := t.field(n, "alias"); a != nil {
 				for _, id := range t.named(a) {
 					inner.define(t.text(id), "")
 				}
 			}
+		}
+		for _, c := range t.named(n) {
+			t.goWalk(c, inner)
 		}
 		return
 	case "func_literal":
@@ -515,6 +530,7 @@ func (t *typer) pyWalk(n *gts.Node, c pyCtx) {
 		if s := t.pyParams(t.field(n, "parameters"), sc, selfType); selfType != "" {
 			inner.self = s
 		}
+		t.pyCollect(body, sc) // every assignment first: a name's type holds wherever it's used (loops, branches)
 		for _, s := range t.named(body) {
 			t.pyWalk(s, inner)
 		}
@@ -524,10 +540,7 @@ func (t *typer) pyWalk(n *gts.Node, c pyCtx) {
 		if right != nil {
 			t.pyWalk(right, c)
 		}
-		typ := t.pyAnnot(t.field(n, "type"))
-		if typ == "" && right != nil {
-			typ = t.pyExpr(right, c.sc)
-		}
+		typ := t.pyAssigned(n, c.sc)
 		left := t.field(n, "left")
 		if left == nil {
 			return
@@ -541,6 +554,9 @@ func (t *typer) pyWalk(n *gts.Node, c pyCtx) {
 			case c.classBody:
 				t.info.fields = append(t.info.fields, field{n, c.class, name, typ})
 			default: // a module variable
+				if typ == noValue {
+					typ = ""
+				}
 				t.info.results[defKey{n.StartByte(), n.EndByte(), name}] = typ
 			}
 		case "attribute": // self.x = ...: a field of the class
@@ -551,6 +567,7 @@ func (t *typer) pyWalk(n *gts.Node, c pyCtx) {
 			t.pyWalk(left, c)
 		default: // a, b = ...: not followed
 			t.pyBind(left, c.sc)
+			t.pyWalk(left, c) // calls in it (d[f()] = ...)
 		}
 		return
 	case "for_statement":
@@ -622,17 +639,67 @@ func (t *typer) pyWalk(n *gts.Node, c pyCtx) {
 	}
 }
 
-// pyBind marks names bound by a pattern as locals of unknown type.
+// pyBind marks names bound by a pattern as locals of unknown type (not
+// the names in a.b = or a[i] =, which bind nothing).
 func (t *typer) pyBind(n *gts.Node, sc *scope) {
 	if sc == nil {
 		return
 	}
-	if t.kind(n) == "identifier" {
+	switch t.kind(n) {
+	case "identifier":
 		sc.define(t.text(n), "")
+		return
+	case "attribute", "subscript":
 		return
 	}
 	for _, k := range t.named(n) {
 		t.pyBind(k, sc)
+	}
+}
+
+// pyAssigned is the type an assignment gives: its annotation, or its value's.
+func (t *typer) pyAssigned(n *gts.Node, sc *scope) string {
+	if typ := t.pyAnnot(t.field(n, "type")); typ != "" {
+		return typ
+	}
+	right := t.field(n, "right")
+	switch {
+	case right == nil:
+		return ""
+	case t.kind(right) == "none":
+		return noValue
+	}
+	return t.pyExpr(right, sc)
+}
+
+// pyCollect defines the names a function body assigns, before its calls
+// are read (not in nested functions, classes, lambdas, comprehensions:
+// their own scopes).
+func (t *typer) pyCollect(n *gts.Node, sc *scope) {
+	switch t.kind(n) {
+	case "function_definition", "class_definition", "lambda", "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		return
+	case "assignment":
+		if left := t.field(n, "left"); left != nil {
+			if t.kind(left) == "identifier" {
+				sc.define(t.text(left), t.pyAssigned(n, sc))
+			} else {
+				t.pyBind(left, sc)
+			}
+		}
+	case "for_statement":
+		if l := t.field(n, "left"); l != nil {
+			t.pyBind(l, sc)
+		}
+	case "as_pattern_target":
+		t.pyBind(n, sc)
+	case "named_expression":
+		if name, v := t.field(n, "name"), t.field(n, "value"); name != nil && v != nil {
+			sc.define(t.text(name), t.pyExpr(v, sc))
+		}
+	}
+	for _, k := range t.named(n) {
+		t.pyCollect(k, sc)
 	}
 }
 

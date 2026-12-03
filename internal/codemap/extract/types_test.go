@@ -170,3 +170,50 @@ call 27 self.helper on #Service
 call 35 s.run on ()Service
 `)
 }
+
+// A name or field given two types is not known; None doesn't count; a
+// loop's later assignment counts; a[i] = and a.b = bind nothing; a Go
+// type switch's variable is its own in every case.
+func TestTypesAmbiguous(t *testing.T) {
+	py := `class C:
+    def __init__(self):
+        self.backend = Redis()
+        self.cache = None
+        self.items = {}
+
+    def swap(self):
+        self.backend = Memory()
+        self.cache = Cache()
+
+    def run(self, c):
+        if c:
+            s = A()
+        else:
+            s = B()
+        s.save()
+        self.items[c] = 1
+        self.go()
+        x = None
+        x = Repo()
+        x.save()
+        for _ in range(3):
+            y.flush()
+            y = Store()
+`
+	r, err := File("c.py", []byte(py))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "python", typed(r), `
+field C.cache = ()Cache
+call 18 self.go on #C
+call 21 x.save on ()Repo
+call 23 y.flush on ()Store
+`)
+	gosrc := "package p\n\nfunc f(x A, y any) {\n\tswitch x := y.(type) {\n\tcase B:\n\t\tx.Run()\n\t}\n\tx.Run()\n}\n"
+	r, err = File("p.go", []byte(gosrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "go", typed(r), "call 8 x.Run on A")
+}

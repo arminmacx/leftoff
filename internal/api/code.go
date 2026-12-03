@@ -122,8 +122,8 @@ var codeKinds = map[string][]string{
 
 // find: GET /api/v1/code/find?project=&q=&kind= — definitions of kind (a
 // chip: function, method, types, const; none: any) whose name holds q;
-// with no q, the most called of them (sure callers only) and then the rest
-// in file order (constants aren't called; Go types rarely are).
+// with no q, the most called of them (sure callers only), and for one kind
+// then the rest in file order (constants aren't called; Go types rarely are).
 func (c *codeAPI) find(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	db, key, ok := c.open(r.Context(), w, q.Get("project"))
@@ -146,7 +146,7 @@ func (c *codeAPI) find(w http.ResponseWriter, r *http.Request) {
 			out = append(out, s)
 			listed[t.ID] = true
 		}
-		if len(out) < codeTopLimit {
+		if len(out) < codeTopLimit && kinds != nil { // a kind chip lists all of its kind; "all" stays the most called
 			rest, err := db.Search(r.Context(), key, "", kinds, codeTopLimit+len(listed))
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())

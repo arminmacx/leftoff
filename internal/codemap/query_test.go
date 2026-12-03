@@ -162,6 +162,33 @@ func TestSearch(t *testing.T) {
 	same(t, "constants, no text", names("", []string{"const", "var"}), "Max")
 }
 
+// The file-order list leaves out the same files IsTestPath does.
+func TestSearchTestFiles(t *testing.T) {
+	files := map[string]string{}
+	for _, p := range []string{"a_test.go", "x/test_a.py", "x/a_test.py", "tests/a.py", "x/test/a.go", "test_b.py",
+		"a.go", "testing/a.go", "x/contest.py", "Tests/a.py", "x/Test/a.go", "test_x/a.py", "x/A_TEST.go"} {
+		body := "def f():\n    pass\n"
+		if strings.HasSuffix(p, ".go") {
+			body = "package p\n\nfunc f() {}\n"
+		}
+		files[p] = body
+	}
+	db, key := mapOf(t, files)
+	syms, err := db.Search(context.Background(), key, "", []string{"function"}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, s := range syms {
+		listed[s.Path] = true
+	}
+	for p := range files {
+		if listed[p] == codemap.IsTestPath(p) {
+			t.Errorf("%s: listed %v, IsTestPath %v", p, listed[p], codemap.IsTestPath(p))
+		}
+	}
+}
+
 // At tells same-named definitions in one file apart by their line.
 func TestAt(t *testing.T) {
 	db, key := mapOf(t, map[string]string{"app/init.go": "package main\n\nfunc init() {}\n\nfunc init() {}\n"})
@@ -274,9 +301,11 @@ pkg/svc.py:27 in main (unclear)`)
 	same(t, "callers of Service.done", callers(t, db, key, one(t, db, key, "Service.done", "pkg/svc.py")), `
 pkg/svc.py:15 in Service.run (worked out)
 pkg/svc.py:26 in main (worked out)`)
-	// out is a library's class: not this one's close. self.http is what a
-	// library's call gave: anything (pickle.load can give a project object).
-	same(t, "callers of Service.close", callers(t, db, key, one(t, db, key, "Service.close", "pkg/svc.py")), "pkg/svc.py:14 in Service.run (unclear)")
+	// out is a library's class, self.http what a library's call gave: either
+	// may hold a project object (a subclass, what pickle.load gives).
+	same(t, "callers of Service.close", callers(t, db, key, one(t, db, key, "Service.close", "pkg/svc.py")), `
+pkg/svc.py:10 in Service.__init__ (unclear)
+pkg/svc.py:14 in Service.run (unclear)`)
 }
 
 // In Python a call through self can reach a subclass's override: those stay listed.
@@ -289,12 +318,32 @@ func TestQueriesPythonOverride(t *testing.T) {
 	same(t, "callers of Base.save", callers(t, db, key, one(t, db, key, "Base.save", "m.py")), "m.py:3 in Base.run (worked out)") // the class's own, as before types
 }
 
-// A project class that comes from a library's class may be what a value of
-// that library type holds.
-func TestQueriesPythonLibraryBase(t *testing.T) {
+// A value of a library's type may hold any project object (a subclass, a
+// duck-typed one): its calls stay unclear.
+func TestQueriesPythonLibraryType(t *testing.T) {
 	db, key := mapOf(t, map[string]string{
 		"m.py": "import io\n\n\nclass Buf(io.StringIO):\n    def close(self):\n        pass\n\n\nclass Other:\n    def close(self):\n        pass\n\n\ndef shut(out: io.StringIO):\n    out.close()\n",
 	})
 	same(t, "callers of Buf.close", callers(t, db, key, one(t, db, key, "Buf.close", "m.py")), "m.py:15 in shut (unclear)")
-	same(t, "callers of Other.close", callers(t, db, key, one(t, db, key, "Other.close", "m.py")), "")
+	same(t, "callers of Other.close", callers(t, db, key, one(t, db, key, "Other.close", "m.py")), "m.py:15 in shut (unclear)")
+}
+
+// Cases where the type can't decide a Python call, which must stay as
+// without types: a module in a folder without __init__.py, typing's Any
+// and Self, a Protocol (any class with the method stands for it).
+func TestQueriesPythonTypesUndecided(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"pkg/repo.py": "def save_all():\n    pass\n",
+		"app.py":      "from pkg import repo\nimport pkg.repo\n\n\ndef main():\n    repo.save_all()\n    pkg.repo.save_all()\n",
+		"m.py": "from typing import Any, Protocol, Self\n\n\nclass Repo:\n    def save(self):\n        pass\n\n    def me(self) -> Self:\n        return self\n\n\n" +
+			"def f(x: Any, r: Repo):\n    x.save()\n    r.me().save()\n\n\nclass Closer(Protocol):\n    def close(self): ...\n\n\nclass File:\n    def close(self):\n        pass\n\n\ndef shut(c: Closer):\n    c.close()\n",
+	})
+	same(t, "callers of save_all", callers(t, db, key, one(t, db, key, "save_all", "pkg/repo.py")), `
+app.py:6 in main (worked out)
+app.py:7 in main (worked out)`)
+	same(t, "callers of Repo.save", callers(t, db, key, one(t, db, key, "Repo.save", "m.py")), `
+m.py:13 in f (unclear)
+m.py:14 in f (unclear)`)
+	same(t, "callers of File.close", callers(t, db, key, one(t, db, key, "File.close", "m.py")), "m.py:27 in shut (unclear)")
+	same(t, "callers of Closer.close", callers(t, db, key, one(t, db, key, "Closer.close", "m.py")), "m.py:27 in shut (unclear)")
 }

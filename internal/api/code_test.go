@@ -46,6 +46,8 @@ func TestCodeRoutes(t *testing.T) {
 	}
 	if w := do(t, h, "GET", "/api/v1/code/find?project="+q, ""); !strings.Contains(w.Body.String(), `"qname":"Open","path":"store/store.go","start":4,"end":4,"sure":2,"total":2`) {
 		t.Fatalf("most called: %s", w.Body)
+	} else if strings.Contains(w.Body.String(), `"qname":"Limit"`) {
+		t.Fatalf("the most called list is padded with what nothing calls: %s", w.Body)
 	}
 	if w := do(t, h, "GET", "/api/v1/code/find?project="+q+"&q=help", ""); !strings.Contains(w.Body.String(), `"qname":"helper"`) {
 		t.Fatalf("find: %s", w.Body)
