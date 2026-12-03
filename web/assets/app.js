@@ -71,6 +71,7 @@ const ICONS = {
   pause: '<path d="M9 5.5v13M15 5.5v13"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
+  code: '<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/>',
   graph: '<circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="17" r="2.6"/><path d="M8 8l2.8 7M16.4 7.6 13.3 14.8M8.2 7h7.6"/>',
   // note types
   change: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
@@ -704,10 +705,18 @@ function readout(text) {
   return dl;
 }
 
-async function projectView(key) {
+async function projectView(key, params = new URLSearchParams()) {
+  // the code map answers only where code is read (not on a leftoff server); the memory page doesn't wait for it
+  const hasCode = api("/code/status?project=" + encodeURIComponent(key)).then(() => true, () => false);
   const [{ project: p, previews }] = await Promise.all([api("/project?key=" + encodeURIComponent(key)), loadProjects().catch(() => null)]);
   drawRail(p.key);
   setTitle(p.name);
+  const codeView = params.get("view") === "code" && await hasCode;
+  // Memory | Code: the project's memory as before, or its code map; shown once the code map answers
+  const viewSwitch = h("div", { class: "seg view-switch", role: "tablist", "aria-label": "Project view", hidden: !codeView },
+    h("a", { role: "tab", href: projectHref(p.key), "aria-selected": String(!codeView) }, icon("book"), "Memory"),
+    h("a", { role: "tab", href: projectHref(p.key) + "?view=code", "aria-selected": String(codeView) }, icon("code"), "Code"));
+  if (!codeView) hasCode.then((ok) => { viewSwitch.hidden = !ok; });
   let type = "", tab = 0, raw = false;
 
   const sw = h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(p.shared), "aria-labelledby": "share-label", "aria-describedby": "share-help" });
@@ -753,6 +762,13 @@ async function projectView(key) {
         stat("Sessions", p.sessions),
         stat("Open tasks", p.open_tasks, p.open_tasks ? "brand" : "")),
       mix(p.type_counts)));
+
+  if (codeView) {
+    const codeBox = h("div", { class: "code-view-box" }, loading());
+    main.replaceChildren(h("div", { class: "page" }, head, viewSwitch, codeBox));
+    await (await import("./code.js")).mount(codeCtx, p.key, codeBox);
+    return;
+  }
 
   // what the next session is told
   const sheetBody = h("div", { class: "panel-body" });
@@ -821,6 +837,7 @@ async function projectView(key) {
 
   main.replaceChildren(h("div", { class: "page" },
     head,
+    viewSwitch,
     h("div", { class: previews.length ? "grid split" : "grid" },
       previews.length ? h("section", { class: "panel", "aria-labelledby": "next-title" }, sheetHead, sheetBody,
         h("div", { class: "sheet-foot" }, rawBtn,
@@ -1028,6 +1045,7 @@ async function settingsView() {
 }
 
 // helpers the graph page (graph.js, loaded on demand) builds with
+const codeCtx = { h, icon, api, empty, panelHead, ago, fullTime, plural, toast };
 const graphCtx = { h, icon, api, main, setTitle, typePill, empty, problem, projectHref, noteHref, baseName, ago, fullTime, plural, TYPE_LABEL,
   loadProjects: async () => { const p = await loadProjects(); drawRail(); return p; } };
 
@@ -1057,7 +1075,7 @@ async function render() {
   try {
     if (path === "/" || path === "") await homeView();
     else if (path === "/search") { await searchView(params); return; }
-    else if (path.startsWith("/p/")) await projectView(decodeURIComponent(path.slice(3)));
+    else if (path.startsWith("/p/")) await projectView(decodeURIComponent(path.slice(3)), params);
     else if (path.startsWith("/n/")) await noteView(path.slice(3));
     else if (path === "/settings") await settingsView();
     else if (path === "/graph") await (await import("./graph.js")).mount(graphCtx, params);

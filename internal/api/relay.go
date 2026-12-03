@@ -151,6 +151,7 @@ func Relay(rc *remote.Client, src RelaySource, dataDir, version string, stop fun
 		writeError(w, http.StatusConflict, "search by meaning runs on the server, not on this computer; its state is in the server's Settings ("+server+")")
 	})
 	mux.HandleFunc("POST /api/v1/shutdown", shutdownHandler(stop))
+	codeRoutes(mux, dataDir, logger) // the code map stays on this computer
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, server+"/", http.StatusFound) // the dashboard is on the server
 	})

@@ -90,6 +90,22 @@ func (d *DB) Find(ctx context.Context, key, query, file string, limit int) ([]Sy
 	return scanSyms(rows)
 }
 
+// At is the definition named qname in the project file path; with
+// several (Go's init functions, a Python property's getter and setter),
+// the one that starts at line, or the first when line is 0.
+func (d *DB) At(ctx context.Context, key, path, qname string, line int) (Sym, bool, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND f.path = ? AND s.qname = ? ORDER BY s.start_line = ? DESC, s.start_line LIMIT 1`, key, path, qname, line)
+	if err != nil {
+		return Sym{}, false, err
+	}
+	syms, err := scanSyms(rows)
+	if err != nil || len(syms) == 0 {
+		return Sym{}, false, err
+	}
+	return syms[0], true, nil
+}
+
 // Members are the definitions inside s (a class's methods), in order.
 func (d *DB) Members(ctx context.Context, s Sym) ([]Sym, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id
@@ -103,7 +119,7 @@ func (d *DB) Members(ctx context.Context, s Sym) ([]Sym, error) {
 // byName lists the project's definitions with this name.
 func (d *DB) byName(ctx context.Context, key, name string) ([]Sym, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+symCols+` FROM symbols s JOIN files f ON f.id = s.file_id JOIN projects p ON p.id = f.project_id
-		WHERE p.key = ? AND s.name = ?`, key, name)
+		WHERE p.key = ? AND s.name = ? ORDER BY f.path, s.start_line`, key, name)
 	if err != nil {
 		return nil, err
 	}
@@ -568,3 +584,119 @@ func (d *DB) ChangesOf(ctx context.Context, key, path, qname string, limit int) 
 	}
 	return out, rows.Err()
 }
+
+// TopBudget bounds how long TopCalled counts callers; it returns what it
+// counted by then.
+const TopBudget = 400 * time.Millisecond
+
+// Called is a definition with how many places surely call it.
+type Called struct {
+	Sym
+	Sure, Total int // callers written in the code or worked out; all callers, maybes included
+}
+
+// TopCalled lists the project's most called functions, methods and types,
+// counting only sure callers (a call through a value of unknown type
+// doesn't count), and leaving test files out on both sides: definitions
+// in them, and calls from them (test helpers, or code only tests call,
+// would lead the list without saying how the program fits together).
+// Counting every definition takes too long on a big project, so it counts
+// the definitions whose names are called most (at most TopPerName of each
+// name, so a name many types share can't fill the list), for at most
+// TopBudget; it returns what it counted by then.
+func (d *DB) TopCalled(ctx context.Context, key string, limit int) ([]Called, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT r.name FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ?1 AND r.kind IN ('call', 'inherit') AND r.name IN (SELECT s.name FROM symbols s JOIN files sf ON sf.id = s.file_id
+			JOIN projects sp ON sp.id = sf.project_id WHERE sp.key = ?1 AND s.kind NOT IN ('const', 'var'))
+		GROUP BY r.name ORDER BY count(*) DESC, r.name LIMIT ?2`, key, limit*TopCandidates)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		names = append(names, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	bctx, cancel := context.WithTimeout(ctx, TopBudget)
+	defer cancel()
+	var out []Called
+	late := func(err error) bool { return err != nil && bctx.Err() != nil && ctx.Err() == nil } // the budget ran out: keep what's counted
+names:
+	for _, name := range names {
+		defs, err := d.byName(bctx, key, name)
+		if late(err) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		taken := 0
+		for _, s := range defs {
+			if taken == TopPerName {
+				break
+			}
+			if s.Kind == "const" || s.Kind == "var" || IsTestPath(s.Path) {
+				continue
+			}
+			taken++
+			uses, _, err := d.Callers(bctx, key, s, maxCount)
+			if late(err) {
+				break names
+			}
+			if err != nil {
+				return nil, err
+			}
+			c := Called{Sym: s}
+			for _, u := range uses {
+				if IsTestPath(u.Path) {
+					continue
+				}
+				c.Total++
+				if u.Certainty != Unclear {
+					c.Sure++
+				}
+			}
+			if c.Sure > 0 {
+				out = append(out, c)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Sure > out[j].Sure })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// IsTestPath reports whether a project path is a test file: Go's
+// _test.go, Python's test_*.py and *_test.py, and anything in a test or
+// tests folder.
+func IsTestPath(p string) bool {
+	base := path.Base(p)
+	if strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, "_test.py") || strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") {
+		return true
+	}
+	for _, dir := range strings.Split(path.Dir(p), "/") {
+		if dir == "test" || dir == "tests" {
+			return true
+		}
+	}
+	return false
+}
+
+// TopCandidates: TopCalled looks at the names of this many definitions per one listed.
+const TopCandidates = 3
+
+// TopPerName: TopCalled counts at most this many definitions of one name.
+const TopPerName = 3
+
+// maxCount bounds the callers TopCalled counts for one definition.
+const maxCount = 100000

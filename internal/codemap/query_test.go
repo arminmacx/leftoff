@@ -115,6 +115,52 @@ DB.Close store/store.go (unclear)
 outside: fmt.Println`)
 }
 
+// Most called counts only sure callers: a call through a value doesn't count.
+func TestTopCalled(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"store/store.go":      "package store\n\ntype DB struct{}\n\nfunc Open() *DB { return &DB{} }\n\nfunc (d *DB) Close() {}\n",
+		"app/main.go":         "package main\n\nimport \"example.com/x/store\"\n\nfunc main() {\n\tdb := store.Open()\n\tdb.Close()\n\trun()\n\trun()\n}\n\nfunc run() {}\n",
+		"store/store_test.go": "package store\n\nfunc mk() {}\n\nfunc TestA() { mk(); mk(); mk() }\n", // a test helper: left out
+		"app/fixture.go":      "package main\n\nfunc fixture() {}\n",                                  // called only from a test: left out
+		"app/main_test.go":    "package main\n\nfunc TestM() { fixture(); fixture(); run() }\n",       // and its call to run doesn't count
+	})
+	top, err := db.TopCalled(context.Background(), key, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range top {
+		got = append(got, fmt.Sprintf("%s %d/%d", c.Qname, c.Sure, c.Total))
+	}
+	if strings.Join(got, ", ") != "run 2/2, Open 1/1" {
+		t.Fatalf("top called: %v", got)
+	}
+}
+
+// At tells same-named definitions in one file apart by their line.
+func TestAt(t *testing.T) {
+	db, key := mapOf(t, map[string]string{"app/init.go": "package main\n\nfunc init() {}\n\nfunc init() {}\n"})
+	ctx := context.Background()
+	for line, want := range map[int]int{5: 5, 0: 3, 9: 3} {
+		s, ok, err := db.At(ctx, key, "app/init.go", "init", line)
+		if err != nil || !ok || s.Start != want {
+			t.Errorf("At line %d: %+v %v %v, want the init at %d", line, s, ok, err, want)
+		}
+	}
+	if _, ok, err := db.At(ctx, key, "init.go", "init", 0); ok || err != nil {
+		t.Errorf("a path is matched whole: %v %v", ok, err)
+	}
+}
+
+func TestIsTestPath(t *testing.T) {
+	for p, want := range map[string]bool{"a_test.go": true, "x/test_a.py": true, "x/a_test.py": true, "tests/a.py": true, "x/test/a.go": true,
+		"a.go": false, "testing/a.go": false, "x/contest.py": false, "latest/a.go": false} {
+		if codemap.IsTestPath(p) != want {
+			t.Errorf("IsTestPath(%q) = %v", p, !want)
+		}
+	}
+}
+
 // A package in the repository's top folder is reached through the module path.
 func TestQueriesGoRootPackage(t *testing.T) {
 	db, key := mapOf(t, map[string]string{
