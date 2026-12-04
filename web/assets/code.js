@@ -132,7 +132,9 @@ export async function mount(ctx, project, box) {
   }
   function drawList() {
     const shown = items.filter((s) => kindOk(s.kind));
-    const heading = kind === "const" ? "In file order (tests left out)" : "Most called first (sure calls; tests left out)";
+    const called = shown.filter((s) => s.sure).length; // the server lists the called ones first, then the rest in file order
+    const heading = called === shown.length ? "Most called first (sure calls; tests left out)"
+      : called ? "Most called, then file order (tests left out)" : "In file order (tests left out)";
     listHead.replaceChildren(h("span", {}, listKind === "top" ? heading : plural(shown.length, "match", "matches")),
       h("span", {}, listKind === "top" ? "callers" : ""));
     list.replaceChildren(...(shown.length ? shown.map((s) => h("li", {},
