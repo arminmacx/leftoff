@@ -37,7 +37,7 @@ jobs:
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             GOOS="${target%/*}" GOARCH="${target#*/}" go build -o /dev/null ./cmd/leftoff
-            GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "grammar_subset grammar_subset_go grammar_subset_python gotreesitter_no_copyleft" -o /dev/null ./cmd/leftoff-index
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "grammar_subset grammar_subset_go grammar_subset_python grammar_subset_javascript grammar_subset_typescript grammar_subset_tsx gotreesitter_no_copyleft" -o /dev/null ./cmd/leftoff-index
             echo "built $target"
           done
 

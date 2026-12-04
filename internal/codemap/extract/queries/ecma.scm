@@ -1,0 +1,124 @@
+; JavaScript and TypeScript alike: what leftoff's code map records (see
+; go.scm for the capture names). Each language adds its own file
+; (javascript.scm, typescript.scm), and jsx.scm where JSX is allowed.
+
+(function_declaration name: (identifier) @name) @def.function
+(generator_function_declaration name: (identifier) @name) @def.function
+; A function kept in a name: const f = () => ..., let g = function () {}.
+(variable_declarator
+  name: (identifier) @name
+  value: [(arrow_function) (function_expression) (generator_function)]) @def.function
+(class_body
+  (method_definition name: [(property_identifier) (private_property_identifier)] @name) @def.method)
+
+; CommonJS: exports.f = function ..., module.exports.f = ... define the
+; module's f; Foo.prototype.f = ... a method of Foo, and obj.f = function
+; ... one of obj (@receiver) when written at the top of the file (inside a
+; function it is mostly a handler: button.onclick = () => ...).
+(expression_statement (assignment_expression
+  left: (member_expression object: (identifier) @_exports property: (property_identifier) @name)
+  right: [(function_expression) (arrow_function)]) @def.function
+  (#eq? @_exports "exports"))
+(expression_statement (assignment_expression
+  left: (member_expression
+    object: (member_expression object: (identifier) @_module property: (property_identifier) @_exports)
+    property: (property_identifier) @name)
+  right: [(function_expression) (arrow_function)]) @def.function
+  (#eq? @_module "module") (#eq? @_exports "exports"))
+(program (expression_statement (assignment_expression
+  left: (member_expression object: (identifier) @receiver property: (property_identifier) @name)
+  right: [(function_expression) (arrow_function)]) @def.method
+  (#not-any-of? @receiver "exports" "module")))
+(expression_statement (assignment_expression
+  left: (member_expression
+    object: (member_expression object: (identifier) @receiver property: (property_identifier) @_prototype)
+    property: (property_identifier) @name)
+  right: [(function_expression) (arrow_function)]) @def.method
+  (#eq? @_prototype "prototype"))
+
+; Module-level names only (not locals); a name holding a function is
+; recorded as a function (the rule above), one holding require(...) as an import.
+(program (lexical_declaration "const" (variable_declarator name: (identifier) @name) @def.const))
+(program (lexical_declaration "let" (variable_declarator name: (identifier) @name) @def.var))
+(program (variable_declaration (variable_declarator name: (identifier) @name) @def.var))
+(program (export_statement declaration: (lexical_declaration "const" (variable_declarator name: (identifier) @name) @def.const)))
+(program (export_statement declaration: (lexical_declaration "let" (variable_declarator name: (identifier) @name) @def.var)))
+(program (export_statement declaration: (variable_declaration (variable_declarator name: (identifier) @name) @def.var)))
+
+(call_expression function: (identifier) @name) @ref.call
+(call_expression
+  function: (member_expression
+    object: (_) @qualifier
+    property: [(property_identifier) (private_property_identifier)] @name)) @ref.call
+; new Foo() calls the class.
+(new_expression constructor: (identifier) @name) @ref.call
+(new_expression
+  constructor: (member_expression object: (_) @qualifier property: (property_identifier) @name)) @ref.call
+
+; Imports. A default import is recorded as the name "default" with its
+; local name as alias (@default); a namespace import or a module kept in a
+; name (import * as ns, const ns = require(...)) by the module, with @alias.
+(import_statement
+  (import_clause (identifier) @default)
+  source: (string (string_fragment) @qualifier)) @ref.import
+(import_statement
+  (import_clause (named_imports (import_specifier name: (identifier) @name !alias)))
+  source: (string (string_fragment) @qualifier)) @ref.import
+(import_statement
+  (import_clause (named_imports (import_specifier name: (identifier) @name alias: (identifier) @alias)))
+  source: (string (string_fragment) @qualifier)) @ref.import
+(import_statement
+  (import_clause (namespace_import (identifier) @alias))
+  source: (string (string_fragment) @name)) @ref.import
+(variable_declarator
+  name: (identifier) @alias
+  value: (call_expression
+    function: (identifier) @_require
+    arguments: (arguments . (string (string_fragment) @name) .))
+  (#eq? @_require "require")) @ref.import
+(variable_declarator
+  name: (object_pattern (shorthand_property_identifier_pattern) @name)
+  value: (call_expression
+    function: (identifier) @_require
+    arguments: (arguments . (string (string_fragment) @qualifier) .))
+  (#eq? @_require "require")) @ref.import
+(variable_declarator
+  name: (object_pattern (pair_pattern key: (property_identifier) @name value: (identifier) @alias))
+  value: (call_expression
+    function: (identifier) @_require
+    arguments: (arguments . (string (string_fragment) @qualifier) .))
+  (#eq? @_require "require")) @ref.import
+(variable_declarator
+  name: (identifier) @alias
+  value: (member_expression
+    object: (call_expression
+      function: (identifier) @_require
+      arguments: (arguments . (string (string_fragment) @qualifier) .))
+    property: (property_identifier) @name)
+  (#eq? @_require "require")) @ref.import
+
+; Re-exports pass a name on (export { a } from './a', export * from './b'):
+; recorded like imports, so a name imported from an index file is followed
+; to the file that defines it.
+(export_statement
+  (export_clause (export_specifier name: (identifier) @name !alias))
+  source: (string (string_fragment) @qualifier)) @ref.import
+(export_statement
+  (export_clause (export_specifier name: (identifier) @name alias: (identifier) @alias))
+  source: (string (string_fragment) @qualifier)) @ref.import
+(export_statement "*" @name source: (string (string_fragment) @qualifier)) @ref.import
+; export * as ns from './x': the module, under the name ns.
+(export_statement (namespace_export (identifier) @alias) source: (string (string_fragment) @name)) @ref.import
+
+; The module's default export (@ref.export names the definition): export
+; default function f, export default class C, export default f, export { f as default }.
+(export_statement "default" declaration: [
+  (function_declaration name: (identifier) @name)
+  (generator_function_declaration name: (identifier) @name)
+  (class_declaration name: (_) @name)
+]) @ref.export
+(export_statement "default" value: (identifier) @name) @ref.export
+(export_statement
+  (export_clause (export_specifier name: (identifier) @name alias: (identifier) @_as))
+  !source
+  (#eq? @_as "default")) @ref.export

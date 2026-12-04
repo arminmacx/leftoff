@@ -73,7 +73,8 @@ type defKey struct {
 
 // lang is one supported language.
 type lang struct {
-	name     string // also the grammar's and the query file's name
+	name     string   // also the grammar's and (without rules) the query file's name
+	rules    []string // its query files, when not just its name
 	exts     []string
 	exported func(name string) bool
 	builtins map[string]bool // called without a qualifier, these aren't recorded
@@ -90,7 +91,13 @@ var langs = []*lang{
 		return unicode.IsUpper(r)
 	}},
 	{name: "python", exts: []string{".py", ".pyi"}, builtins: words(pythonBuiltins), exported: func(n string) bool { return !strings.HasPrefix(n, "_") }},
+	{name: "javascript", rules: []string{"ecma", "javascript", "jsx"}, exts: []string{".js", ".mjs", ".cjs", ".jsx"}, builtins: words(jsBuiltins), exported: jsExported},
+	{name: "typescript", rules: []string{"ecma", "typescript"}, exts: []string{".ts", ".mts", ".cts"}, builtins: words(jsBuiltins), exported: jsExported},
+	{name: "tsx", rules: []string{"ecma", "typescript", "jsx"}, exts: []string{".tsx"}, builtins: words(jsBuiltins), exported: jsExported},
 }
+
+// jsExported: JavaScript marks private names with # (or, by habit, _).
+func jsExported(n string) bool { return !strings.HasPrefix(n, "#") && !strings.HasPrefix(n, "_") }
 
 // A language's own functions and conversions: calls to them say nothing
 // about how the project's code fits together.
@@ -101,6 +108,9 @@ const (
 		delattr dict dir divmod enumerate eval exec filter float format frozenset getattr globals hasattr hash help hex id input
 		int isinstance issubclass iter len list locals map max memoryview min next object oct open ord pow print property range
 		repr reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip __import__`
+	jsBuiltins = `require parseInt parseFloat isNaN isFinite encodeURI encodeURIComponent decodeURI decodeURIComponent
+		String Number Boolean BigInt Symbol Object Array Date RegExp Error TypeError RangeError SyntaxError Promise Map Set WeakMap WeakSet
+		Proxy URL URLSearchParams setTimeout setInterval clearTimeout clearInterval queueMicrotask structuredClone fetch alert`
 )
 
 func words(s string) map[string]bool {
@@ -113,6 +123,15 @@ func words(s string) map[string]bool {
 
 //go:embed queries/*.scm
 var queries embed.FS
+
+// Languages are the code map's names of the languages it reads.
+func Languages() []string {
+	var out []string
+	for _, l := range langs {
+		out = append(out, l.name)
+	}
+	return out
+}
 
 // Language is the code map's name for path's language, "" when it has none.
 func Language(path string) string {
@@ -147,11 +166,20 @@ func (l *lang) load() error {
 			l.err = fmt.Errorf("the %s grammar file didn't load", l.name)
 			return
 		}
-		src, err := queries.ReadFile("queries/" + l.name + ".scm")
-		if err != nil {
-			l.err = err
-			return
+		rules := l.rules
+		if rules == nil {
+			rules = []string{l.name}
 		}
+		var src []byte
+		for _, r := range rules {
+			b, err := queries.ReadFile("queries/" + r + ".scm")
+			if err != nil {
+				l.err = err
+				return
+			}
+			src = append(append(src, b...), '\n')
+		}
+		var err error
 		if l.query, err = gts.NewQuery(string(src), l.gl); err != nil {
 			l.err = fmt.Errorf("%s rules: %w", l.name, err)
 		}
@@ -212,6 +240,8 @@ func File(path string, src []byte) (*Result, error) {
 				qual = text
 			case c.Name == "alias":
 				alias = text
+			case c.Name == "default": // import X from './m': the module's default export, here named X
+				name, alias = "default", text
 			case c.Name == "receiver":
 				recv = text
 			case c.Name == "doc":
@@ -227,6 +257,9 @@ func File(path string, src []byte) (*Result, error) {
 				if d.doc == "" {
 					d.doc = doc
 				}
+				if kind == "function" && (d.kind == "const" || d.kind == "var") {
+					d.kind = kind // a name holding a function (JavaScript's const f = () => ...)
+				}
 				continue
 			}
 			defs[key] = &def{node: node, kind: kind, name: name, nameAt: nameAt, recv: recv, doc: doc}
@@ -234,11 +267,24 @@ func File(path string, src []byte) (*Result, error) {
 		}
 		if kind == "import" {
 			name = strings.Trim(name, "\"'`")
+			if alias == name && qual != "" {
+				alias = "" // var f = require('./m').f: the name itself
+			}
 		}
 		refs = append(refs, struct {
 			node *gts.Node
 			ref  Ref
 		}{node, Ref{Kind: kind, Name: name, Qualifier: qual, Alias: alias, Line: int(node.StartPoint().Row) + 1}})
+	}
+
+	for _, r := range refs {
+		if r.ref.Kind == "import" {
+			for k := range defs {
+				if k.start == r.node.StartByte() && k.end == r.node.EndByte() {
+					delete(defs, k) // a name holding a module: const fs = require("fs")
+				}
+			}
+		}
 	}
 
 	types := inferTypes(l, root, src)
@@ -379,12 +425,26 @@ func signature(n *gts.Node, gl *gts.Language, src []byte) string {
 				end = c.EndByte()
 			}
 		}
+	} else if v := valueOf(n, gl); v != nil && jsFunctions[v.Type(gl)] && v.ChildByFieldName("body", gl) != nil {
+		end = v.ChildByFieldName("body", gl).StartByte() // a name holding a function: up to the function's body
 	} else if nl := strings.IndexByte(string(src[n.StartByte():end]), '\n'); nl >= 0 {
 		end = n.StartByte() + uint32(nl)
 	}
 	sig := strings.Join(strings.Fields(string(src[n.StartByte():end])), " ")
 	sig = strings.TrimRight(sig, " {:")
 	return cut(sig, MaxSignature)
+}
+
+// jsFunctions are JavaScript's function values: a name holding one has
+// its signature cut where the function's body starts.
+var jsFunctions = map[string]bool{"arrow_function": true, "function_expression": true, "generator_function": true}
+
+// valueOf is what a declaration or assignment gives its name.
+func valueOf(n *gts.Node, gl *gts.Language) *gts.Node {
+	if v := n.ChildByFieldName("value", gl); v != nil {
+		return v
+	}
+	return n.ChildByFieldName("right", gl)
 }
 
 // commentBefore is the comment written right above a definition (or above

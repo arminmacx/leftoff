@@ -98,7 +98,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 	if err != nil {
 		return st, err
 	}
-	record, err := db.Indexed(ctx, pid) // the first full read isn't a change
+	record, err := db.Recorded(ctx, pid) // the first full read (of a language) isn't a change
 	if err != nil {
 		return st, err
 	}
@@ -258,7 +258,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		firstErr = ctx.Err()
 	}
 	if firstErr == nil && sweep {
-		firstErr = db.Finish(ctx, pid, head(ctx, root), goModule(root), time.Now())
+		firstErr = db.Finish(ctx, pid, head(ctx, root), goModule(root), extract.Languages(), time.Now())
 	}
 	if opts.Progress != nil {
 		opts.Progress(done, total)
@@ -287,6 +287,10 @@ func readFile(root, rel string, info fs.FileInfo, known map[string]codemap.FileS
 	}
 	if bytes.IndexByte(src, 0) >= 0 {
 		u.Skipped = "binary"
+		return result{update: u}
+	}
+	if strings.Contains(rel[strings.LastIndex(rel, "/")+1:], ".min.") {
+		u.Skipped = "minified" // app.min.js: a build's output, its names shortened
 		return result{update: u}
 	}
 	res, err := extract.File(rel, src)

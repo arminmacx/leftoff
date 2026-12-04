@@ -197,3 +197,14 @@ func TestIndexPrivate(t *testing.T) {
 		t.Fatal("a private folder left a code map behind")
 	}
 }
+
+// A minified file is a build's output: listed, not read.
+func TestIndexSkipsMinified(t *testing.T) {
+	data, root := t.TempDir(), t.TempDir()
+	write(t, root, "app.js", "function main() {}\n")
+	write(t, root, "lib/jquery.min.js", "function a(b){return b}\n")
+	st, err := Run(context.Background(), Options{DataDir: data, Root: root})
+	if err != nil || st.Listed != 2 || st.Skipped != 1 {
+		t.Fatalf("%+v %v", st, err)
+	}
+}

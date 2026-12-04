@@ -1,0 +1,109 @@
+package codemap_test
+
+import (
+	"context"
+	"testing"
+)
+
+// JavaScript and TypeScript: imports decide which definition a call
+// reaches, through index files that pass names on; a name the build
+// settings map ("@/...") is a maybe; a package's name alike is not the
+// project's; another language's name alike is never a caller.
+func TestJSCallers(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"web/lib/math.ts": "export function add(a: number, b: number) { return a + b }\n" +
+			"export class Calc {\n  static make() { return new Calc() }\n  run() { return this.step() }\n  step() { return 1 }\n}\n",
+		"web/lib/index.ts": "export { add } from './math';\nexport * from './more';\n",
+		"web/lib/more.ts":  "export function twice(x: number) { return x * 2 }\n",
+		"web/app.tsx": "import { add, twice } from './lib';\nimport * as m from './lib/math.js';\nimport Button from './Button';\n" +
+			"import { add as plus } from '@/lib/math';\n" +
+			"export function App() {\n  add(1, 2); twice(3); m.add(1, 1); m.Calc.make(); plus(2, 2);\n  return <Button />\n}\n",
+		"web/Button.jsx":          "export default function Button() { return null }\n",
+		"web/other.js":            "import { add } from 'mathlib';\nadd(1, 2);\n",
+		"web/script.js":           "twice(1);\n",
+		"web/app.test.ts":         "import { add } from './lib/math';\nadd(0, 0);\n",
+		"svc/add.go":              "package svc\n\nfunc add() {}\n\nfunc x() { add() }\n",
+		"web/kind.ts":             "export interface Kind { a: number }\nexport function Kind(a: number): Kind { return { a } }\n",
+		"web/use-kind.ts":         "import { Kind } from './kind';\nKind(1);\n",
+		"web/nested.js":           "function a() { function rows() {} rows(); }\nfunction b() { rows(); }\n",
+		"web/nested2.js":          "rows();\n",
+		"web/alias.ts":            "import { add as plus } from './lib/math';\nexport function useAlias() { plus(1, 2) }\n",
+		"cjs/tag.js":              "const { etag: tag } = require('./utils');\nfunction h() { tag(1) }\n",
+		"web/store.ts":            "export class Store { get(k: string) {} }\n",
+		"web/api.ts":              "import axios from 'axios';\nexport function load() { axios.get('/x') }\n",
+		"web/http.ts":             "export function request() {}\n",
+		"web/net.ts":              "import * as http from 'http';\nexport function fetchIt() { http.request() }\n",
+		"web/page.jsx":            "import MyButton from './Button';\nexport function Page() { return <MyButton /> }\n",
+		"web/cyc/index.ts":        "export * from './a';\nexport * from './b';\n",
+		"web/cyc/a.ts":            "export * from '.';\n",
+		"web/cyc/b.ts":            "export * from './index';\nexport function deep() {}\n",
+		"packages/kit/src/run.ts": "export function runKit() {}\n",
+		"web/kit-use.ts":          "import { runKit } from 'kit';\nrunKit();\n",
+		"web/ui/Card.tsx":         "export default function Card() { return null }\n",
+		"web/deck.tsx":            "import Card from '@/ui/Card';\nexport function Deck() { return <Card /> }\n",
+		"web/loop/a.ts":           "export * from './b';\nexport * from './c';\n",
+		"web/loop/b.ts":           "export * from './a';\n",
+		"web/loop/c.ts":           "export function deep2() {}\n",
+		"web/u1.ts":               "import { deep2 } from './loop/a';\ndeep2();\n",
+		"web/u2.ts":               "import { deep2 } from './loop/b';\ndeep2();\n",
+		"web/mixed.ts":            "export function both() {}\nexport default both;\nexport { both as default };\n",
+		"web/um.ts":               "import B from './mixed';\nB();\n",
+		"web/ns/utils.ts":         "export function fmt() {}\n",
+		"web/ns/index.ts":         "export * as utils from './utils';\n",
+		"web/ns-use.ts":           "import { utils } from './ns';\nutils.fmt();\n",
+		"web/none.ts":             "export function none() {}\n",
+		"web/usecyc.ts":           "import { deep, none } from './cyc';\ndeep(); none();\n",
+		"cjs/utils.js":            "exports.etag = function etag(x) {};\n",
+		"cjs/res.js":              "var utils = require('./utils');\nres.send = function send(b) { this.json(b); utils.etag(b); };\nres.json = function json(b) {};\n",
+	})
+	check := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", what, got, want)
+		}
+	}
+	add := one(t, db, key, "add", "web/lib/math.ts")
+	check("callers of add", callers(t, db, key, add), `web/alias.ts:2 in useAlias (worked out)
+web/app.test.ts:2 in  (worked out)
+web/app.tsx:6 in App (worked out)
+web/app.tsx:6 in App (worked out)
+web/app.tsx:6 in App (unclear)`)
+	check("callers of twice", callers(t, db, key, one(t, db, key, "twice", "web/lib/more.ts")), `web/app.tsx:6 in App (worked out)
+web/script.js:1 in  (unclear)`)
+	check("callers of Calc.step", callers(t, db, key, one(t, db, key, "Calc.step", "web/lib/math.ts")), `web/lib/math.ts:4 in Calc.run (worked out)`)
+	check("callers of Button", callers(t, db, key, one(t, db, key, "Button", "web/Button.jsx")), `web/app.tsx:7 in App (worked out)
+web/page.jsx:2 in Page (worked out)`)
+	check("Go's add", callers(t, db, key, one(t, db, key, "add", "svc/add.go")), `svc/add.go:5 in x (written)`)
+	kinds, err := db.Find(context.Background(), key, "Kind", "web/kind.ts", 10)
+	if err != nil || len(kinds) != 2 {
+		t.Fatalf("Kind: %v %v", kinds, err)
+	}
+	for _, k := range kinds { // a call reaches the function, not the interface of that name
+		want := map[string]string{"interface": "", "function": "web/use-kind.ts:2 in  (worked out)"}[k.Kind]
+		check("Kind "+k.Kind, callers(t, db, key, k), want)
+	}
+	check("a function inside another", callers(t, db, key, one(t, db, key, "a.rows", "web/nested.js")), `web/nested.js:1 in a (written)`)
+	check("CommonJS etag", callers(t, db, key, one(t, db, key, "etag", "cjs/utils.js")), `cjs/res.js:2 in res.send (worked out)
+cjs/tag.js:2 in h (worked out)`)
+	check("CommonJS this.json", callers(t, db, key, one(t, db, key, "res.json", "cjs/res.js")), `cjs/res.js:2 in res.send (worked out)`)
+	check("calls through an alias", calls(t, db, key, one(t, db, key, "useAlias", "web/alias.ts")), `add web/lib/math.ts (worked out)`)
+	check("calls through a renamed require", calls(t, db, key, one(t, db, key, "h", "cjs/tag.js")), `etag cjs/utils.js (worked out)`)
+	check("calls through a renamed default import", calls(t, db, key, one(t, db, key, "Page", "web/page.jsx")), `Button web/Button.jsx (worked out)`)
+	check("a package's value", callers(t, db, key, one(t, db, key, "Store.get", "web/store.ts")), ``)
+	check("a package named like a file", callers(t, db, key, one(t, db, key, "request", "web/http.ts")), ``)
+	check("a workspace package", callers(t, db, key, one(t, db, key, "runKit", "packages/kit/src/run.ts")), `web/kit-use.ts:2 in  (unclear)`)
+	check("default import through a mapped path: calls", calls(t, db, key, one(t, db, key, "Deck", "web/deck.tsx")), `Card web/ui/Card.tsx (unclear)`)
+	check("default import through a mapped path: callers", callers(t, db, key, one(t, db, key, "Card", "web/ui/Card.tsx")), `web/deck.tsx:2 in Deck (unclear)`)
+	for range 5 { // the answer mustn't depend on the order the index files are met in
+		check("index files exporting each other", callers(t, db, key, one(t, db, key, "deep2", "web/loop/c.ts")), `web/u1.ts:2 in  (worked out)
+web/u2.ts:2 in  (worked out)`)
+	}
+	check("a default export named twice", callers(t, db, key, one(t, db, key, "both", "web/mixed.ts")), `web/um.ts:2 in  (worked out)`)
+	check("a module passed on whole", callers(t, db, key, one(t, db, key, "fmt", "web/ns/utils.ts")), `web/ns-use.ts:2 in  (worked out)`)
+	check("index files in a loop", callers(t, db, key, one(t, db, key, "deep", "web/cyc/b.ts")), `web/usecyc.ts:2 in  (worked out)`)
+	check("not passed on by the index files", callers(t, db, key, one(t, db, key, "none", "web/none.ts")), ``)
+	check("App calls", calls(t, db, key, one(t, db, key, "App", "web/app.tsx")), `add web/lib/math.ts (worked out)
+twice web/lib/more.ts (worked out)
+Calc.make web/lib/math.ts (worked out)
+Button web/Button.jsx (worked out)`)
+}

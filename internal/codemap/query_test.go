@@ -166,10 +166,13 @@ func TestSearch(t *testing.T) {
 func TestSearchTestFiles(t *testing.T) {
 	files := map[string]string{}
 	for _, p := range []string{"a_test.go", "x/test_a.py", "x/a_test.py", "tests/a.py", "x/test/a.go", "test_b.py",
-		"a.go", "testing/a.go", "x/contest.py", "y/Tests/a.py", "z/Test/a.go", "test_x/a.py", "x/A_TEST.go"} { // own folders for mixed case: Windows and macOS ignore case
+		"a.go", "testing/a.go", "x/contest.py", "y/Tests/a.py", "z/Test/a.go", "test_x/a.py", "x/A_TEST.go",
+		"web/a.test.ts", "web/b.spec.jsx", "web/__tests__/c.js", "web/latest.js", "web/test-utils.js"} { // own folders for mixed case: Windows and macOS ignore case
 		body := "def f():\n    pass\n"
 		if strings.HasSuffix(p, ".go") {
 			body = "package p\n\nfunc f() {}\n"
+		} else if !strings.HasSuffix(p, ".py") {
+			body = "function f() {}\n"
 		}
 		files[p] = body
 	}
@@ -206,7 +209,8 @@ func TestAt(t *testing.T) {
 
 func TestIsTestPath(t *testing.T) {
 	for p, want := range map[string]bool{"a_test.go": true, "x/test_a.py": true, "x/a_test.py": true, "tests/a.py": true, "x/test/a.go": true,
-		"a.go": false, "testing/a.go": false, "x/contest.py": false, "latest/a.go": false} {
+		"a.go": false, "testing/a.go": false, "x/contest.py": false, "latest/a.go": false,
+		"a.test.ts": true, "x/a.spec.js": true, "x/__tests__/a.tsx": true, "x/latest.js": false, "x/test-utils.js": false} {
 		if codemap.IsTestPath(p) != want {
 			t.Errorf("IsTestPath(%q) = %v", p, !want)
 		}

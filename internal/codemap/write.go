@@ -67,11 +67,21 @@ func (d *DB) DropProject(ctx context.Context, key string) error {
 	return err
 }
 
-// Indexed reports whether the project has been read in full before.
-func (d *DB) Indexed(ctx context.Context, projectID int64) (bool, error) {
+// Recorded is the languages whose files' changes are recorded: those the
+// project was read in full in. None before its first full read (reading
+// a project, or a language, for the first time isn't a change).
+func (d *DB) Recorded(ctx context.Context, projectID int64) (map[string]bool, error) {
 	var at int64
-	err := d.db.QueryRowContext(ctx, `SELECT indexed_at FROM projects WHERE id = ?`, projectID).Scan(&at)
-	return at > 0, err
+	var langs string
+	err := d.db.QueryRowContext(ctx, `SELECT indexed_at, langs FROM projects WHERE id = ?`, projectID).Scan(&at, &langs)
+	if err != nil || at == 0 {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, l := range strings.Fields(langs) {
+		out[l] = true
+	}
+	return out, nil
 }
 
 // Files returns the state of every file of the project, by path.
@@ -99,11 +109,11 @@ func (d *DB) SetProgress(ctx context.Context, projectID int64, state string, don
 	return err
 }
 
-// Finish marks a full read of the project done, at git commit head, with
-// the Go module path its go.mod names ("" without one).
-func (d *DB) Finish(ctx context.Context, projectID int64, head, goModule string, at time.Time) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE projects SET state = 'ready', head = ?, go_module = ?, indexed_at = ?, done = total WHERE id = ?`,
-		head, goModule, at.UnixMilli(), projectID)
+// Finish marks a full read of the project done in languages langs, at git
+// commit head, with the Go module path its go.mod names ("" without one).
+func (d *DB) Finish(ctx context.Context, projectID int64, head, goModule string, langs []string, at time.Time) error {
+	_, err := d.db.ExecContext(ctx, `UPDATE projects SET state = 'ready', head = ?, go_module = ?, langs = ?, indexed_at = ?, done = total WHERE id = ?`,
+		head, goModule, strings.Join(langs, " "), at.UnixMilli(), projectID)
 	return err
 }
 
@@ -129,9 +139,10 @@ func (d *DB) Claim(ctx context.Context, projectID int64, path string, by Attribu
 }
 
 // Apply stores updated files and drops removed ones, in one transaction.
-// With record set, what each file's definitions gained, lost or changed
-// (by their fingerprints) is kept in changes, credited to by.
-func (d *DB) Apply(ctx context.Context, projectID int64, updates []FileUpdate, removed []string, record bool, by Attribution, at time.Time) error {
+// For files in the languages record holds (Recorded), what their
+// definitions gained, lost or changed (by their fingerprints) is kept in
+// changes, credited to by.
+func (d *DB) Apply(ctx context.Context, projectID int64, updates []FileUpdate, removed []string, record map[string]bool, by Attribution, at time.Time) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -139,11 +150,16 @@ func (d *DB) Apply(ctx context.Context, projectID int64, updates []FileUpdate, r
 	defer tx.Rollback()
 	now := at.UnixMilli()
 	for _, path := range removed {
+		var lang string
+		err := tx.QueryRowContext(ctx, `SELECT lang FROM files WHERE project_id = ? AND path = ?`, projectID, path).Scan(&lang)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		old, err := dropFile(ctx, tx, projectID, path)
 		if err != nil {
 			return err
 		}
-		if record {
+		if record[lang] {
 			if err := recordChanges(ctx, tx, projectID, path, old, nil, by, now); err != nil {
 				return err
 			}
@@ -157,7 +173,7 @@ func (d *DB) Apply(ctx context.Context, projectID int64, updates []FileUpdate, r
 		if err := insertFile(ctx, tx, projectID, u, now); err != nil {
 			return err
 		}
-		if record && u.Skipped == "" {
+		if record[u.Lang] && u.Skipped == "" {
 			if err := recordChanges(ctx, tx, projectID, u.Path, old, u.Symbols, by, now); err != nil {
 				return err
 			}

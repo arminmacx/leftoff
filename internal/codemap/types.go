@@ -37,22 +37,24 @@ func whereOf(s Sym) where { return where{s.FileID, s.Path, s.Lang} }
 // resolver works out recorded types for one question, remembering what it
 // read. The first error stops it; later answers are "not known".
 type resolver struct {
-	d        *DB
-	ctx      context.Context
-	key      string
-	goMod    string
-	imports  map[int64][]ref
-	byName   map[string][]Sym
-	cache    map[string]typeOf
-	pyBases  map[pyClass][]string // loadPyBases
-	pyByName map[string][]pyClass
-	inherit  map[string]bool // inherits' answers
-	override map[string]bool // overridden's answers
-	err      error
+	d         *DB
+	ctx       context.Context
+	key       string
+	goMod     string
+	imports   map[int64][]ref
+	byName    map[string][]Sym
+	cache     map[string]typeOf
+	pyBases   map[pyClass][]string // loadPyBases
+	pyByName  map[string][]pyClass
+	inherit   map[string]bool // inherits' answers
+	override  map[string]bool // overridden's answers
+	jsMods    map[string][]jsFile
+	jsExports map[int64][]string // jsDefaults
+	err       error
 }
 
 func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
-	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}}
+	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}}
 }
 
 // certainty is certainty() with types: a call through a value whose type
@@ -62,6 +64,13 @@ func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
 // subclass may override the method and any class may stand for a
 // Protocol, so then every one of them stays as before (unclear).
 func (rv *resolver) certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) string {
+	if family(r.lang) != family(s.Lang) {
+		return "" // a name alike in another language
+	}
+	if isJS(s.Lang) {
+		rv.imports[r.fileID] = imps
+		return rv.jsCertainty(s, r, imps, in)
+	}
 	if r.kind == "call" && r.recv != "" {
 		rv.imports[r.fileID] = imps
 		t := rv.resolve(where{r.fileID, r.path, r.lang}, r.recv, 0)

@@ -253,6 +253,14 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 		WHERE r.name = i.alias AND r.qualifier = '' AND p.key = ?2 AND r.kind IN (`+kinds+`)`, s.Name, key)); err != nil {
 		return nil, 0, err
 	}
+	if isJS(s.Lang) && s.Qname == s.Name {
+		// s as its file's default export, imported under another name: import Btn from './Button'; Btn()
+		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs i ON i.file_id = r.file_id AND i.kind = 'import' AND i.name = 'default' AND i.alias = r.name
+			WHERE r.name <> ?1 AND r.qualifier = '' AND p.key = ?2 AND r.kind IN (`+kinds+`)
+			AND EXISTS (SELECT 1 FROM refs e WHERE e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1)`, s.Name, key, s.FileID)); err != nil {
+			return nil, 0, err
+		}
+	}
 	same, err := d.byName(ctx, key, s.Name)
 	if err != nil {
 		return nil, 0, err
@@ -275,7 +283,7 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 	var uses []Use
 	for _, r := range cands {
 		in := enclosingIn(symsOf[r.fileID], r.line)
-		if in != nil && in.ID == s.ID && r.kind == "call" && r.qual == "" && s.Lang == "python" {
+		if in != nil && in.ID == s.ID && r.kind == "call" && r.qual == "" && (s.Lang == "python" || isJS(s.Lang)) {
 			continue // a Python function's own name inside it: recursion, not a caller to list
 		}
 		c := rv.certainty(s, same, r, importsOf[r.fileID], in)
@@ -341,19 +349,28 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 	seen := map[string]bool{}
 	for _, r := range refs {
 		in := enclosingIn(symsOf[s.FileID], r.line)
+		lookup := r.name
 		if r.qual == "" { // a local name an import gave: from m import f as g; g()
 			for _, im := range imps {
 				if im.alias == r.name && im.qual != "" {
-					r.name = im.name
+					lookup = im.name
+					if im.name == "default" { // import X from './m': the module's default export
+						if lookup = rv.jsDefaultName(im.qual, r.path); lookup == "" {
+							lookup = r.name // a mapped path (@/ui/Button): its export is likely named alike
+						}
+					}
+					if !isJS(r.lang) {
+						r.name = im.name // JavaScript's rules read the local name
+					}
 				}
 			}
 		}
-		targets, ok := byName[r.name]
+		targets, ok := byName[lookup]
 		if !ok {
-			if targets, err = d.byName(ctx, key, r.name); err != nil {
+			if targets, err = d.byName(ctx, key, lookup); err != nil {
 				return nil, nil, nil, err
 			}
-			byName[r.name] = targets
+			byName[lookup] = targets
 		}
 		var reached []Use
 		for i := range targets {
@@ -764,18 +781,22 @@ func (d *DB) Search(ctx context.Context, key, text string, kinds []string, limit
 // (the path after its last /).
 const testFileSQL = `f.path GLOB '*_test.go' OR f.path GLOB '*_test.py'
 	OR substr(f.path, length(rtrim(f.path, replace(f.path, '/', ''))) + 1) GLOB 'test_*.py'
-	OR f.path GLOB 'test/*' OR f.path GLOB '*/test/*' OR f.path GLOB 'tests/*' OR f.path GLOB '*/tests/*'`
+	OR substr(f.path, length(rtrim(f.path, replace(f.path, '/', ''))) + 1) GLOB '*.test.*'
+	OR substr(f.path, length(rtrim(f.path, replace(f.path, '/', ''))) + 1) GLOB '*.spec.*'
+	OR f.path GLOB 'test/*' OR f.path GLOB '*/test/*' OR f.path GLOB 'tests/*' OR f.path GLOB '*/tests/*'
+	OR f.path GLOB '__tests__/*' OR f.path GLOB '*/__tests__/*'`
 
 // IsTestPath reports whether a project path is a test file: Go's
-// _test.go, Python's test_*.py and *_test.py, and anything in a test or
-// tests folder.
+// _test.go, Python's test_*.py and *_test.py, JavaScript's *.test.* and
+// *.spec.*, and anything in a test, tests or __tests__ folder.
 func IsTestPath(p string) bool {
 	base := path.Base(p)
-	if strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, "_test.py") || strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") {
+	if strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, "_test.py") || strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") ||
+		strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") {
 		return true
 	}
 	for _, dir := range strings.Split(path.Dir(p), "/") {
-		if dir == "test" || dir == "tests" {
+		if dir == "test" || dir == "tests" || dir == "__tests__" {
 			return true
 		}
 	}

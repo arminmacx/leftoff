@@ -1,0 +1,350 @@
+package codemap
+
+import (
+	"path"
+	"slices"
+	"strings"
+)
+
+// JavaScript and TypeScript: a module is a file, named in an import by a
+// path relative to the importing file ("./ui/button", extension optional,
+// a folder meaning its index file), or by a name the project's build
+// settings map (tsconfig paths such as "@/ui/button") or a package's.
+
+// jsExts are the endings a module's file may have, ".d.ts" first.
+var jsExts = []string{".d.ts", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+
+// isJS: the language is JavaScript or TypeScript (they import each other).
+func isJS(lang string) bool {
+	return lang == "javascript" || lang == "typescript" || lang == "tsx"
+}
+
+// family is a language's group: languages in one group call each other.
+func family(lang string) string {
+	if isJS(lang) {
+		return "js"
+	}
+	return lang
+}
+
+// jsModule is a file's module: ui/button.tsx is ui/button, ui/index.ts is
+// ui, index.js at the root is ".".
+func jsModule(p string) string {
+	for _, e := range jsExts {
+		if strings.HasSuffix(p, e) {
+			p = strings.TrimSuffix(p, e)
+			break
+		}
+	}
+	if p == "index" {
+		return "."
+	}
+	return strings.TrimSuffix(p, "/index")
+}
+
+// jsSpec reads an import's module as written in file from: a relative one
+// as the module it names (relative true), any other as written.
+func jsSpec(spec, from string) (mod string, relative bool) {
+	if spec != "." && spec != ".." && !strings.HasPrefix(spec, "./") && !strings.HasPrefix(spec, "../") {
+		return spec, false
+	}
+	return jsModule(path.Join(path.Dir(from), spec)), true
+}
+
+// How surely an import names a module: no, maybe (a mapped name whose end
+// matches), yes.
+const (
+	reachNo = iota
+	reachMaybe
+	reachYes
+)
+
+// jsReach says whether name, imported from spec in file from, is
+// definition s: spec names s's module, or a module that passes name on
+// from it (export { name } from, export * from, or importing it there).
+func (rv *resolver) jsReach(spec, name, from string, s Sym) int {
+	return rv.jsWalk(spec, name, from, s, 0, map[string]bool{})
+}
+
+// jsWalk is jsReach's search; a module and name already looked at in it
+// (index files passing names to each other) is not looked at again.
+func (rv *resolver) jsWalk(spec, name, from string, s Sym, depth int, seen map[string]bool) int {
+	mod, relative := jsSpec(spec, from)
+	target := jsModule(s.Path)
+	if !relative {
+		// A name the build settings map ("@/ui/button", "~/ui", "src/ui"):
+		// its path after the alias may be where s is, or a folder above it.
+		// One word without a mark (react, http) is a package: the project's
+		// own only as a folder of that name (a workspace package such as
+		// packages/zod), never a file named alike (src/http.ts).
+		rest := mod
+		switch {
+		case strings.HasPrefix(rest, "node:"):
+			return reachNo
+		case strings.HasPrefix(rest, "@") || strings.HasPrefix(rest, "~") || strings.HasPrefix(rest, "#"):
+			_, rest, _ = strings.Cut(rest, "/")
+		case !strings.Contains(rest, "/"):
+			if strings.HasPrefix(target, rest+"/") || strings.Contains(target, "/"+rest+"/") {
+				return reachMaybe
+			}
+			return reachNo
+		}
+		if rest != "" && (target == rest || strings.HasSuffix(target, "/"+rest) || strings.HasPrefix(target, rest+"/") || strings.Contains(target, "/"+rest+"/")) {
+			return reachMaybe
+		}
+		return reachNo
+	}
+	if mod == target {
+		return reachYes
+	}
+	if depth >= typeDepth || name == "" {
+		return reachNo
+	}
+	key := mod + "\x00" + name
+	if seen[key] {
+		return reachNo
+	}
+	seen[key] = true
+	best := reachNo
+	for _, f := range rv.jsFiles(mod) {
+		imps, err := rv.importsOf(f.id)
+		if err != nil {
+			return reachNo
+		}
+		for _, im := range imps {
+			next := ""
+			switch {
+			case im.qual == "":
+				continue // a module kept in a name
+			case im.name == "*":
+				next = name
+			case im.alias == name || im.alias == "" && im.name == name:
+				next = im.name
+			default:
+				continue
+			}
+			if r := rv.jsWalk(im.qual, next, f.path, s, depth+1, seen); r > best {
+				best = r
+			}
+			if best == reachYes {
+				break
+			}
+		}
+	}
+	return best
+}
+
+type jsFile struct {
+	id   int64
+	path string
+}
+
+// jsFiles are the project's files of module mod (remembered).
+func (rv *resolver) jsFiles(mod string) []jsFile {
+	if f, ok := rv.jsMods[mod]; ok {
+		return f
+	}
+	var names []any
+	base := mod + "/index"
+	if mod == "." {
+		base = "index"
+	}
+	for _, e := range jsExts {
+		if mod != "." {
+			names = append(names, mod+e)
+		}
+		names = append(names, base+e)
+	}
+	var files []jsFile
+	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT f.id, f.path FROM files f JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND f.path IN (?`+strings.Repeat(", ?", len(names)-1)+`)`, append([]any{rv.key}, names...)...)
+	if err != nil {
+		rv.err = err
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f jsFile
+		if err := rows.Scan(&f.id, &f.path); err != nil {
+			rv.err = err
+			return nil
+		}
+		files = append(files, f)
+	}
+	if err := rows.Err(); err != nil {
+		rv.err = err
+	}
+	rv.jsMods[mod] = files
+	return files
+}
+
+// jsCertainty is certainty() for JavaScript and TypeScript.
+func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
+	if r.kind == "call" && (s.Kind == "interface" || s.Kind == "type" || s.Kind == "enum") {
+		return "" // only a type: a call reaches the function or class of that name
+	}
+	sameFile := r.fileID == s.FileID
+	top := s.Qname == s.Name // a module's own definition, not one inside another
+	method := isMethodKind(s.Kind)
+	reached := func(how int) string {
+		switch how {
+		case reachYes:
+			return WorkedOut
+		case reachMaybe:
+			return Unclear
+		}
+		return ""
+	}
+	seg, rest, _ := strings.Cut(r.qual, ".")
+	if r.qual == "" {
+		if !top && !method {
+			// A function inside another is reached only from inside that one.
+			outer := strings.TrimSuffix(s.Qname, "."+s.Name)
+			if sameFile && in != nil && (in.Qname == outer || strings.HasPrefix(in.Qname, outer+".")) {
+				return Written
+			}
+			return ""
+		}
+		if sameFile && !method {
+			return Written
+		}
+		for _, im := range imps {
+			local := im.alias
+			if local == "" {
+				local = im.name
+			}
+			if local != r.name {
+				continue
+			}
+			if !top || method {
+				return ""
+			}
+			if im.qual == "" { // a module kept in a name and called: module.exports = function
+				if rv.jsReach(im.name, "", r.path, s) != reachNo {
+					return Unclear
+				}
+				return ""
+			}
+			if im.name == "default" { // import X from './m'; X(): the module's default export
+				if !rv.jsIsDefault(s) {
+					return ""
+				}
+				return reached(rv.jsReach(im.qual, im.name, r.path, s))
+			}
+			if im.name != s.Name {
+				return ""
+			}
+			return reached(rv.jsReach(im.qual, im.name, r.path, s)) // import { f } from './m'; f()
+		}
+		if !sameFile && !method && len(imps) == 0 {
+			return Unclear // a script without imports shares the page's names with other scripts
+		}
+		return ""
+	}
+	if seg == "this" && rest == "" && method && sameFile && in != nil && strings.HasPrefix(in.Qname, strings.TrimSuffix(s.Qname, s.Name)) {
+		return WorkedOut // a method of the class the caller is in
+	}
+	for _, im := range imps {
+		local := im.alias
+		if local == "" {
+			local = im.name
+		}
+		if local != seg {
+			continue
+		}
+		switch {
+		case im.qual == "" && rest == "" && top && !method: // import * as ns; ns.f()
+			return reached(rv.jsReach(im.name, r.name, r.path, s))
+		case im.qual == "" && rest != "" && !strings.Contains(rest, ".") && s.Qname == rest+"."+s.Name: // ns.Foo.make()
+			return reached(rv.jsReach(im.name, rest, r.path, s))
+		case im.qual != "" && rest == "" && s.Qname == im.name+"."+s.Name: // import { Foo }; Foo.make()
+			return reached(rv.jsReach(im.qual, im.name, r.path, s))
+		case im.qual != "" && rest == "" && top && !method: // import { ns } from './index' (export * as ns from './x'); ns.f()
+			return reached(rv.jsPassedModule(im.qual, im.name, r.name, r.path, s))
+		case method:
+			spec := im.qual
+			if spec == "" {
+				spec = im.name
+			}
+			if _, relative := jsSpec(spec, r.path); !relative && rv.jsReach(spec, "", r.path, s) == reachNo {
+				return "" // a package's value: axios.get()
+			}
+			return Unclear // an imported value: maybe an object of s's class
+		}
+		return ""
+	}
+	if method {
+		return Unclear // through a value of unknown type
+	}
+	return ""
+}
+
+// jsDefaults are the names file fileID exports as its default (remembered).
+func (rv *resolver) jsDefaults(fileID int64) []string {
+	if names, ok := rv.jsExports[fileID]; ok {
+		return names
+	}
+	var names []string
+	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT name FROM refs WHERE file_id = ? AND kind = 'export'`, fileID)
+	if err != nil {
+		rv.err = err
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rv.err = err
+			return nil
+		}
+		names = append(names, n)
+	}
+	if err := rows.Err(); err != nil {
+		rv.err = err
+	}
+	rv.jsExports[fileID] = names
+	return names
+}
+
+// jsIsDefault: s is its file's default export.
+func (rv *resolver) jsIsDefault(s Sym) bool {
+	return s.Qname == s.Name && slices.Contains(rv.jsDefaults(s.FileID), s.Name)
+}
+
+// jsDefaultName is the name of the definition a default import (from spec,
+// in file from) brings in: the module's default export; "" if not found.
+func (rv *resolver) jsDefaultName(spec, from string) string {
+	mod, relative := jsSpec(spec, from)
+	if !relative {
+		return ""
+	}
+	for _, f := range rv.jsFiles(mod) {
+		if names := rv.jsDefaults(f.id); len(names) > 0 {
+			return names[0]
+		}
+	}
+	return ""
+}
+
+// jsPassedModule: imported from spec (in file from), ns is a module the
+// imported one passes on whole (export * as ns from './x'), and its name
+// is definition s.
+func (rv *resolver) jsPassedModule(spec, ns, name, from string, s Sym) int {
+	mod, relative := jsSpec(spec, from)
+	if !relative {
+		return reachNo
+	}
+	best := reachNo
+	for _, f := range rv.jsFiles(mod) {
+		imps, err := rv.importsOf(f.id)
+		if err != nil {
+			return reachNo
+		}
+		for _, im := range imps {
+			if im.qual == "" && im.alias == ns {
+				best = max(best, rv.jsReach(im.name, name, f.path, s))
+			}
+		}
+	}
+	return best
+}

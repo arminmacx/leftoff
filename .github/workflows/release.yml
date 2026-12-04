@@ -30,7 +30,7 @@ jobs:
           set -eu
           version="${GITHUB_REF_NAME#v}"
           # leftoff-index holds the parsers for the languages the code map reads.
-          codemap_tags="grammar_subset grammar_subset_go grammar_subset_python gotreesitter_no_copyleft"
+          codemap_tags="grammar_subset grammar_subset_go grammar_subset_python grammar_subset_javascript grammar_subset_typescript grammar_subset_tsx gotreesitter_no_copyleft"
           parsers=$(go list -m -f '{{.Dir}}' github.com/odvcencio/gotreesitter)
           mkdir -p build dist
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do

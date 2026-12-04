@@ -109,6 +109,11 @@ ALTER TABLE symbols ADD COLUMN result TEXT NOT NULL DEFAULT '';
 -- Files read before types were recorded are read again (their definitions
 -- are the same, so no change is recorded).
 UPDATE files SET hash = '', mtime_ns = 0;
+`, `
+-- The languages a project was read in full in (space-separated): a file new
+-- in one of them is a change; one in a language read for the first time
+-- isn't (builds before this one read Go and Python).
+ALTER TABLE projects ADD COLUMN langs TEXT NOT NULL DEFAULT 'go python';
 `}
 
 // Open opens (or creates) the code map in dataDir.
