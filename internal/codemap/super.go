@@ -70,13 +70,18 @@ func (rv *resolver) superCertainty(s Sym, r ref) string {
 }
 
 // superFrom adds to found the methods named name that class c's bases
-// define, or theirs, reached as surely as how allows.
-func (rv *resolver) superFrom(c Sym, name, how string, depth int, seen map[int64]bool, found map[int64]string) {
+// define, or theirs, reached as surely as how allows. A base the project
+// doesn't define (a library's) may define name too: bases looked in after
+// one are reached as a maybe at most. open says c's bases have one.
+func (rv *resolver) superFrom(c Sym, name, how string, depth int, seen map[int64]bool, found map[int64]string) (open bool) {
 	if depth > typeDepth || seen[c.ID] || rv.err != nil {
-		return
+		return false
 	}
 	seen[c.ID] = true
 	for _, b := range rv.basesOf(c) {
+		if open {
+			how = weaker(how, Unclear)
+		}
 		var same []Sym // the project's classes named like the base
 		for _, t := range rv.named(b.name) {
 			if t.Kind == "class" && family(t.Lang) == family(c.Lang) {
@@ -85,13 +90,15 @@ func (rv *resolver) superFrom(c Sym, name, how string, depth int, seen map[int64
 		}
 		imps, err := rv.importsOf(b.fileID)
 		if err != nil {
-			return
+			return open
 		}
+		linked := false
 		for _, base := range same {
 			link := rv.certainty(base, same, b, imps, nil)
 			if link == "" {
 				continue // another class of that name
 			}
+			linked = true
 			at := weaker(how, link)
 			if m, ok := rv.methodOf(base, name); ok {
 				if old, had := found[m.ID]; !had || weaker(old, at) == old {
@@ -99,9 +106,15 @@ func (rv *resolver) superFrom(c Sym, name, how string, depth int, seen map[int64
 				}
 				continue
 			}
-			rv.superFrom(base, name, at, depth+1, seen, found)
+			if rv.superFrom(base, name, at, depth+1, seen, found) {
+				open = true
+			}
+		}
+		if !linked {
+			open = true
 		}
 	}
+	return open
 }
 
 // methodOf is class c's own method named name.
@@ -119,10 +132,13 @@ func (rv *resolver) basesOf(c Sym) []ref {
 	syms := rv.symsOf(c.FileID)
 	var out []ref
 	for _, b := range rv.inheritsIn(c.FileID) {
-		var in *Sym // the innermost class the base is written in
+		// The innermost definition the base is written in: c for c's own
+		// header, not for a class written in one of its methods (class
+		// extends X {} there has no name, so no definition of its own).
+		var in *Sym
 		for i := range syms {
 			s := &syms[i]
-			if s.Kind == "class" && s.Start <= b.line && b.line <= s.End && (in == nil || s.Start >= in.Start) {
+			if s.Start <= b.line && b.line <= s.End && (in == nil || s.Start > in.Start || s.Start == in.Start && s.Kind == "class") {
 				in = s
 			}
 		}

@@ -683,10 +683,15 @@ func (d *DB) TopCalled(ctx context.Context, key string, kinds []string, limit in
 	if err := d.countDefaults(key, rv, kinds, count, time.Now().Add(TopDefaultsBudget)); err != nil && !late(err) {
 		return nil, err
 	}
+	var added []any // names only counted through default imports: their own calls fell below the cut
 	for n := range count {
 		if !slices.Contains(names, n) {
 			names = append(names, n)
+			added = append(added, n)
 		}
+	}
+	if err := d.countOwn(bctx, key, added, count); err != nil && !late(err) {
+		return nil, err
 	}
 	sort.SliceStable(names, func(i, j int) bool {
 		if count[names[i]] != count[names[j]] {
@@ -743,6 +748,28 @@ names:
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// countOwn adds to count the calls of names by their own names.
+func (d *DB) countOwn(ctx context.Context, key string, names []any, count map[string]int) error {
+	if len(names) == 0 {
+		return nil
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT r.name, count(*) FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND r.kind IN ('call', 'inherit') AND r.name IN (?`+strings.Repeat(", ?", len(names)-1)+`) GROUP BY r.name`, append([]any{key}, names...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		var c int
+		if err := rows.Scan(&n, &c); err != nil {
+			return err
+		}
+		count[n] += c
+	}
+	return rows.Err()
 }
 
 // TopDefaultsBudget is the part of TopBudget countDefaults may take.

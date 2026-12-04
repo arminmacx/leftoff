@@ -166,6 +166,18 @@ func (rv *resolver) jsPackage(spec string) (JSPackage, string, bool) {
 	return best, sub, found
 }
 
+// jsPackageOf is the folder of the project's package module mod is in
+// (the innermost); "" if none.
+func (rv *resolver) jsPackageOf(mod string) string {
+	in := ""
+	for _, p := range rv.jsPackages() {
+		if (p.Dir == "." || mod == p.Dir || strings.HasPrefix(mod, p.Dir+"/")) && (in == "" || in == "." || len(p.Dir) > len(in)) {
+			in = p.Dir
+		}
+	}
+	return in
+}
+
 // jsResolve is the module an import (spec, in file from) names: a relative
 // one's (a package's folder without an index file: its package's), or the
 // file of the project's package it names, when the code map has it; false
@@ -217,24 +229,35 @@ func (rv *resolver) jsEntry(p JSPackage, sub string) (string, bool) {
 				}
 			}
 		}
-		if len(targets) == 0 {
-			targets = []string{path.Join(p.Dir, sub)}
-		}
+	}
+	// The files as listed first, then what a build folder among them is
+	// built from, then the subpath's folder.
+	var mods []string
+	for _, t := range targets {
+		mods = append(mods, jsModule(t))
 	}
 	for _, t := range targets {
-		mods := []string{jsModule(t)}
 		if rel, ok := strings.CutPrefix(t, p.Dir+"/"); ok || p.Dir == "." {
 			if p.Dir == "." {
 				rel = t
 			}
-			if first, rest, ok := strings.Cut(rel, "/"); ok && slices.Contains(jsBuildDirs, first) {
-				mods = append(mods, jsModule(path.Join(p.Dir, "src", rest))) // built from src
+			// Built from src: the file of that name there, or src's index.
+			segs := strings.Split(rel, "/")
+			for i, seg := range segs[:len(segs)-1] {
+				if slices.Contains(jsBuildDirs, seg) {
+					segs[i] = "src"
+					mods = append(mods, jsModule(path.Join(p.Dir, path.Join(segs...))), path.Join(p.Dir, path.Join(segs[:i+1]...)))
+					break
+				}
 			}
 		}
-		for _, m := range mods {
-			if len(rv.jsFiles(m)) > 0 {
-				return m, true
-			}
+	}
+	if sub != "" {
+		mods = append(mods, path.Join(p.Dir, sub))
+	}
+	for _, m := range mods {
+		if len(rv.jsFiles(m)) > 0 {
+			return m, true
 		}
 	}
 	return "", false

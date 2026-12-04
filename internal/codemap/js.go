@@ -69,7 +69,8 @@ func (rv *resolver) jsReach(spec, name, from string, s Sym) int {
 		return rv.jsUnresolved(spec, target)
 	}
 	r := rv.jsReachable(mod, name)
-	if r.mods[target] {
+	top, _, _ := strings.Cut(s.Qname, ".") // s, or the class s is in
+	if r.at[jsStep(target, "")] || r.at[jsStep(target, top)] || r.at[jsStep(target, "default")] && slices.Contains(rv.jsDefaults(s.FileID), top) {
 		return reachYes
 	}
 	best := reachNo
@@ -84,8 +85,8 @@ func (rv *resolver) jsReach(spec, name, from string, s Sym) int {
 func (rv *resolver) jsUnresolved(spec, target string) int {
 	if p, _, own := rv.jsPackage(spec); own {
 		// The project's own package, its file not in the code map: maybe
-		// any of the package's.
-		if p.Dir == "." || target == p.Dir || strings.HasPrefix(target, p.Dir+"/") {
+		// any of the package's (not of a package in a folder inside it).
+		if rv.jsPackageOf(target) == p.Dir {
 			return reachMaybe
 		}
 		return reachNo
@@ -114,12 +115,16 @@ func (rv *resolver) jsUnresolved(spec, target string) int {
 }
 
 // jsReached is where a name imported from a module may lead: the modules
-// it passes through (the one defining it among them), and the imports on
-// the way the project doesn't resolve, as written.
+// it passes through, with the name it has there (jsStep; the one defining
+// it among them), and the imports on the way the project doesn't resolve,
+// as written.
 type jsReached struct {
-	mods  map[string]bool
+	at    map[string]bool
 	specs []string
 }
+
+// jsStep is the key of module mod and a name in it in jsReached.at.
+func jsStep(mod, name string) string { return mod + "\x00" + name }
 
 // jsReachable is where name, imported from module mod, may lead
 // (remembered). It goes out one step at a time, at most typeDepth steps,
@@ -130,21 +135,21 @@ func (rv *resolver) jsReachable(mod, name string) *jsReached {
 	if r, ok := rv.jsReachMemo[key]; ok {
 		return r
 	}
-	r := &jsReached{mods: map[string]bool{}}
+	r := &jsReached{at: map[string]bool{}}
 	type step struct{ mod, name string }
 	seen := map[step]bool{{mod, name}: true}
 	level := []step{{mod, name}}
 	for depth := 0; len(level) > 0; depth++ {
 		var next []step
 		for _, at := range level {
-			r.mods[at.mod] = true
+			r.at[jsStep(at.mod, at.name)] = true
 			if depth >= typeDepth || at.name == "" {
 				continue
 			}
 			for _, f := range rv.jsFiles(at.mod) {
 				imps, err := rv.importsOf(f.id)
 				if err != nil {
-					return &jsReached{mods: map[string]bool{}} // rv.err says so: nothing half-read is used
+					return &jsReached{at: map[string]bool{}} // rv.err says so: nothing half-read is used
 				}
 				for _, im := range imps {
 					n := ""
@@ -162,6 +167,11 @@ func (rv *resolver) jsReachable(mod, name string) *jsReached {
 					if !found {
 						r.specs = append(r.specs, im.qual)
 						continue
+					}
+					if n == "default" && im.alias != "" && !rv.jsHasDefault(m) {
+						// A default not read as one name (export default
+						// memo(Canvas)): the definition it's imported as.
+						r.at[jsStep(m, im.alias)] = true
 					}
 					if st := (step{m, n}); !seen[st] {
 						seen[st] = true
@@ -263,6 +273,14 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 			}
 			// import X from './m'; X(), or const X = require('./m'); X(): the
 			// module's default export (CommonJS's module.exports)
+			if im.qual == "" && rv.jsDefaultName(im.name, r.path) == "" {
+				// module.exports set to what isn't one name read here
+				// (Object.assign(f, …), a long chain): maybe any of the module's
+				if rv.jsReach(im.name, "", r.path, s) != reachNo {
+					return Unclear
+				}
+				return ""
+			}
 			if im.name == "default" || im.qual == "" {
 				spec := im.qual
 				if im.qual == "" {
@@ -346,6 +364,16 @@ func (rv *resolver) jsDefaults(fileID int64) []string {
 	}
 	rv.jsExports[fileID] = names
 	return names
+}
+
+// jsHasDefault: module mod has a default export read as one name.
+func (rv *resolver) jsHasDefault(mod string) bool {
+	for _, f := range rv.jsFiles(mod) {
+		if len(rv.jsDefaults(f.id)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // jsIsDefault: s is its file's default export.

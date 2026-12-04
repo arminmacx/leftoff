@@ -2,9 +2,15 @@ package codemap_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/arminmacx/leftoff/internal/codemap"
+	"github.com/arminmacx/leftoff/internal/codemap/index"
+	"github.com/arminmacx/leftoff/internal/settings"
+	"github.com/arminmacx/leftoff/internal/store"
 )
 
 // JavaScript and TypeScript: imports decide which definition a call
@@ -215,5 +221,125 @@ test/app.js:2 in setup (worked out)`)
 	top, err := db.TopCalled(context.Background(), key, nil, 5)
 	if err != nil || len(top) == 0 || top[0].Qname != "createApplication" || top[0].Sure != 1 {
 		t.Fatalf("most called (calls under the name a require keeps the module in): %+v %v", top, err)
+	}
+}
+
+// CommonJS: a module.exports the code map doesn't read as one name (a long
+// chain, Object.assign) leaves a call through the require's name a maybe.
+func TestCommonJSUnreadExports(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"debug.js": "function createDebug() {}\nmodule.exports = exports = createDebug.debug = createDebug;\n",
+		"use.js":   "const createDebug = require('./debug');\ncreateDebug();\n",
+		"make.js":  "function make() {}\nmodule.exports = Object.assign(make, {});\n",
+		"use2.js":  "const make = require('./make');\nmake();\n",
+		"sure.js":  "function sure() {}\nmodule.exports = sure;\n",
+		"use3.js":  "const s = require('./sure');\ns();\n",
+		"other.js": "function other() {}\nfunction main() {}\nmodule.exports = main;\n",
+		"use4.js":  "const o = require('./other');\no();\n",
+	})
+	same(t, "a long chain", callers(t, db, key, one(t, db, key, "createDebug", "debug.js")), `use.js:2 in  (unclear)`)
+	same(t, "Object.assign", callers(t, db, key, one(t, db, key, "make", "make.js")), `use2.js:2 in  (unclear)`)
+	same(t, "one name", callers(t, db, key, one(t, db, key, "sure", "sure.js")), `use3.js:2 in  (worked out)`)
+	same(t, "not the one", callers(t, db, key, one(t, db, key, "other", "other.js")), ``)
+}
+
+// A name passed on under another name isn't the definition in that file
+// named like the new name.
+func TestJSRenamedPassOn(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"index.js": "export { make as a } from './make';\n",
+		"make.js":  "export function make() {}\nexport function a() {}\n",
+		"use.js":   "import { a } from './index';\nfunction go() { a() }\n",
+	})
+	same(t, "callers", callers(t, db, key, one(t, db, key, "a", "make.js")), ``)
+	same(t, "calls", calls(t, db, key, one(t, db, key, "go", "use.js")), `outside: a`)
+}
+
+// A default export not read as one name (export default memo(Canvas)),
+// passed on by an index file under the name it's imported as, reaches the
+// definition of that name.
+func TestJSUnreadDefaultPassedOn(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"canvases/Canvas.tsx": "function Canvas() {}\nfunction helper() {}\nexport default memo(Canvas);\n",
+		"canvases/index.ts":   "import Canvas from './Canvas';\nexport { Canvas };\n",
+		"app.tsx":             "import { Canvas, helper } from './canvases';\nCanvas(); helper();\n",
+	})
+	same(t, "the one imported", callers(t, db, key, one(t, db, key, "Canvas", "canvases/Canvas.tsx")), `app.tsx:2 in  (worked out)`)
+	same(t, "not another", callers(t, db, key, one(t, db, key, "helper", "canvases/Canvas.tsx")), ``)
+}
+
+// The root package's file not in the code map: a maybe for its own
+// definitions, not for those of a package in a folder inside it. Exports
+// into a build folder further down are found in src; a subpath not in the
+// code map at its listed file is looked for in its folder.
+func TestJSPackageFolders(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"package.json": `{"name": "lib", "main": "./dist/index.js", "exports": {
+			"./extra": {"import": "./extra/dist/extra.mjs"},
+			"./plain": "./gone/plain.js",
+			"./dbg": {"types": "./dbg/src/index.d.ts", "default": "./dbg/dist/dbg.mjs"}}}`,
+		"dbg/src/index.js":            "export { cap } from './cap';\n",
+		"dbg/src/cap.js":              "export function cap() {}\n",
+		"dbg/src/dbg.js":              "export function other() {}\n",
+		"dbg.ts":                      "import { cap } from 'lib/dbg';\ncap();\n",
+		"src/make.ts":                 "export function make() {}\n",
+		"packages/other/package.json": `{"name": "other"}`,
+		"packages/other/make.ts":      "export function make() {}\n",
+		"extra/src/index.js":          "export function more() {}\n",
+		"plain/index.js":              "export function pl() {}\n",
+		"app.ts":                      "import { make } from 'lib';\nimport { more } from 'lib/extra';\nimport { pl } from 'lib/plain';\nmake(); more(); pl();\n",
+	})
+	same(t, "the root package's", callers(t, db, key, one(t, db, key, "make", "src/make.ts")), `app.ts:4 in  (unclear)`)
+	same(t, "a package inside it", callers(t, db, key, one(t, db, key, "make", "packages/other/make.ts")), ``)
+	same(t, "a build folder further down", callers(t, db, key, one(t, db, key, "more", "extra/src/index.js")), `app.ts:4 in  (worked out)`)
+	same(t, "the subpath's folder", callers(t, db, key, one(t, db, key, "pl", "plain/index.js")), `app.ts:4 in  (worked out)`)
+	same(t, "a listed file before a build folder's", callers(t, db, key, one(t, db, key, "cap", "dbg/src/cap.js")), `dbg.ts:2 in  (worked out)`)
+}
+
+// A package.json in a private folder isn't recorded: imports of its name
+// are decided as any package's.
+func TestJSPrivatePackage(t *testing.T) {
+	data, root := t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{
+		"shared/ui/package.json": `{"name": "ui"}`,
+		"shared/ui/index.js":     "export function button() {}\n",
+		"src/ui/button.ts":       "export function button() {}\n",
+		"app.ts":                 "import { button } from 'ui';\nbutton();\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := settings.Save(data, settings.Settings{Ignored: []string{filepath.Join(root, "shared", "ui")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Run(context.Background(), index.Options{DataDir: data, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := codemap.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	key := store.NormalizeProject(root)
+	same(t, "a folder of the package's name", callers(t, db, key, one(t, db, key, "button", "src/ui/button.ts")), `app.ts:2 in  (unclear)`)
+}
+
+// Most called: a name counted through default imports under another name
+// counts its calls by its own name too.
+func TestTopCalledDefaultsAndOwn(t *testing.T) {
+	files := map[string]string{
+		"Button.js": "export default function Button() {}\nButton(); Button();\n",
+		"use.js":    "import Btn from './Button';\nBtn(); Btn(); Btn(); Btn(); Btn();\n",
+	}
+	for _, f := range []string{"fa", "fb", "fc"} {
+		files[f+".js"] = "function " + f + "() {}\n" + strings.Repeat(f+"();\n", 6)
+	}
+	db, key := mapOf(t, files)
+	top, err := db.TopCalled(context.Background(), key, nil, 1)
+	if err != nil || len(top) != 1 || top[0].Qname != "Button" || top[0].Sure != 7 {
+		t.Fatalf("most called: %+v %v", top, err)
 	}
 }
