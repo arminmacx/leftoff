@@ -63,75 +63,117 @@ const (
 // definition s: spec names s's module, or a module that passes name on
 // from it (export { name } from, export * from, or importing it there).
 func (rv *resolver) jsReach(spec, name, from string, s Sym) int {
-	return rv.jsWalk(spec, name, from, s, 0, map[string]bool{})
+	target := jsModule(s.Path)
+	mod, found := rv.jsResolve(spec, from)
+	if !found {
+		return rv.jsUnresolved(spec, target)
+	}
+	r := rv.jsReachable(mod, name)
+	if r.mods[target] {
+		return reachYes
+	}
+	best := reachNo
+	for _, sp := range r.specs {
+		best = max(best, rv.jsUnresolved(sp, target))
+	}
+	return best
 }
 
-// jsWalk is jsReach's search; a module and name already looked at in it
-// (index files passing names to each other) is not looked at again.
-func (rv *resolver) jsWalk(spec, name, from string, s Sym, depth int, seen map[string]bool) int {
-	mod, relative := jsSpec(spec, from)
-	target := jsModule(s.Path)
-	if !relative {
-		// A name the build settings map ("@/ui/button", "~/ui", "src/ui"):
-		// its path after the alias may be where s is, or a folder above it.
-		// One word without a mark (react, http) is a package: the project's
-		// own only as a folder of that name (a workspace package such as
-		// packages/zod), never a file named alike (src/http.ts).
-		rest := mod
-		switch {
-		case strings.HasPrefix(rest, "node:"):
-			return reachNo
-		case strings.HasPrefix(rest, "@") || strings.HasPrefix(rest, "~") || strings.HasPrefix(rest, "#"):
-			_, rest, _ = strings.Cut(rest, "/")
-		case !strings.Contains(rest, "/"):
-			if strings.HasPrefix(target, rest+"/") || strings.Contains(target, "/"+rest+"/") {
-				return reachMaybe
-			}
-			return reachNo
-		}
-		if rest != "" && (target == rest || strings.HasSuffix(target, "/"+rest) || strings.HasPrefix(target, rest+"/") || strings.Contains(target, "/"+rest+"/")) {
+// jsUnresolved says whether an import the project doesn't resolve (spec,
+// not relative) may name module target.
+func (rv *resolver) jsUnresolved(spec, target string) int {
+	if p, _, own := rv.jsPackage(spec); own {
+		// The project's own package, its file not in the code map: maybe
+		// any of the package's.
+		if p.Dir == "." || target == p.Dir || strings.HasPrefix(target, p.Dir+"/") {
 			return reachMaybe
 		}
 		return reachNo
 	}
-	if mod == target {
-		return reachYes
-	}
-	if depth >= typeDepth || name == "" {
+	// A name the build settings map ("@/ui/button", "~/ui", "src/ui"):
+	// its path after the alias may be where s is, or a folder above it.
+	// One word without a mark (react, http) is a package: the project's
+	// own only as a folder of that name (a workspace package such as
+	// packages/zod), never a file named alike (src/http.ts).
+	rest := spec
+	switch {
+	case strings.HasPrefix(rest, "node:"):
 		return reachNo
-	}
-	key := mod + "\x00" + name
-	if seen[key] {
-		return reachNo
-	}
-	seen[key] = true
-	best := reachNo
-	for _, f := range rv.jsFiles(mod) {
-		imps, err := rv.importsOf(f.id)
-		if err != nil {
-			return reachNo
+	case strings.HasPrefix(rest, "@") || strings.HasPrefix(rest, "~") || strings.HasPrefix(rest, "#"):
+		_, rest, _ = strings.Cut(rest, "/")
+	case !strings.Contains(rest, "/"):
+		if strings.HasPrefix(target, rest+"/") || strings.Contains(target, "/"+rest+"/") {
+			return reachMaybe
 		}
-		for _, im := range imps {
-			next := ""
-			switch {
-			case im.qual == "":
-				continue // a module kept in a name
-			case im.name == "*":
-				next = name
-			case im.alias == name || im.alias == "" && im.name == name:
-				next = im.name
-			default:
+		return reachNo
+	}
+	if rest != "" && (target == rest || strings.HasSuffix(target, "/"+rest) || strings.HasPrefix(target, rest+"/") || strings.Contains(target, "/"+rest+"/")) {
+		return reachMaybe
+	}
+	return reachNo
+}
+
+// jsReached is where a name imported from a module may lead: the modules
+// it passes through (the one defining it among them), and the imports on
+// the way the project doesn't resolve, as written.
+type jsReached struct {
+	mods  map[string]bool
+	specs []string
+}
+
+// jsReachable is where name, imported from module mod, may lead
+// (remembered). It goes out one step at a time, at most typeDepth steps,
+// each module and name once: the same answer whatever order the files
+// passing it on (index files passing names to each other) are met in.
+func (rv *resolver) jsReachable(mod, name string) *jsReached {
+	key := mod + "\x00" + name
+	if r, ok := rv.jsReachMemo[key]; ok {
+		return r
+	}
+	r := &jsReached{mods: map[string]bool{}}
+	type step struct{ mod, name string }
+	seen := map[step]bool{{mod, name}: true}
+	level := []step{{mod, name}}
+	for depth := 0; len(level) > 0; depth++ {
+		var next []step
+		for _, at := range level {
+			r.mods[at.mod] = true
+			if depth >= typeDepth || at.name == "" {
 				continue
 			}
-			if r := rv.jsWalk(im.qual, next, f.path, s, depth+1, seen); r > best {
-				best = r
-			}
-			if best == reachYes {
-				break
+			for _, f := range rv.jsFiles(at.mod) {
+				imps, err := rv.importsOf(f.id)
+				if err != nil {
+					return &jsReached{mods: map[string]bool{}} // rv.err says so: nothing half-read is used
+				}
+				for _, im := range imps {
+					n := ""
+					switch {
+					case im.qual == "":
+						continue // a module kept in a name
+					case im.name == "*" && at.name != "default": // export * passes on all but the default
+						n = at.name
+					case im.alias == at.name || im.alias == "" && im.name == at.name:
+						n = im.name
+					default:
+						continue
+					}
+					m, found := rv.jsResolve(im.qual, f.path)
+					if !found {
+						r.specs = append(r.specs, im.qual)
+						continue
+					}
+					if st := (step{m, n}); !seen[st] {
+						seen[st] = true
+						next = append(next, st)
+					}
+				}
 			}
 		}
+		level = next
 	}
-	return best
+	rv.jsReachMemo[key] = r
+	return r
 }
 
 type jsFile struct {
@@ -219,17 +261,17 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 			if !top || method {
 				return ""
 			}
-			if im.qual == "" { // a module kept in a name and called: module.exports = function
-				if rv.jsReach(im.name, "", r.path, s) != reachNo {
-					return Unclear
+			// import X from './m'; X(), or const X = require('./m'); X(): the
+			// module's default export (CommonJS's module.exports)
+			if im.name == "default" || im.qual == "" {
+				spec := im.qual
+				if im.qual == "" {
+					spec = im.name
 				}
-				return ""
-			}
-			if im.name == "default" { // import X from './m'; X(): the module's default export
 				if !rv.jsIsDefault(s) {
 					return ""
 				}
-				return reached(rv.jsReach(im.qual, im.name, r.path, s))
+				return reached(rv.jsReach(spec, "default", r.path, s))
 			}
 			if im.name != s.Name {
 				return ""
@@ -266,7 +308,7 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 			if spec == "" {
 				spec = im.name
 			}
-			if _, relative := jsSpec(spec, r.path); !relative && rv.jsReach(spec, "", r.path, s) == reachNo {
+			if _, found := rv.jsResolve(spec, r.path); !found && rv.jsReach(spec, "", r.path, s) == reachNo {
 				return "" // a package's value: axios.get()
 			}
 			return Unclear // an imported value: maybe an object of s's class
@@ -312,15 +354,33 @@ func (rv *resolver) jsIsDefault(s Sym) bool {
 }
 
 // jsDefaultName is the name of the definition a default import (from spec,
-// in file from) brings in: the module's default export; "" if not found.
+// in file from) brings in: the module's default export, or the one it
+// passes on (module.exports = require('./lib/m')); "" if not found.
 func (rv *resolver) jsDefaultName(spec, from string) string {
-	mod, relative := jsSpec(spec, from)
-	if !relative {
+	return rv.jsDefaultAt(spec, from, 0)
+}
+
+func (rv *resolver) jsDefaultAt(spec, from string, depth int) string {
+	mod, ok := rv.jsResolve(spec, from)
+	if !ok || depth >= typeDepth {
 		return ""
 	}
 	for _, f := range rv.jsFiles(mod) {
 		if names := rv.jsDefaults(f.id); len(names) > 0 {
 			return names[0]
+		}
+	}
+	for _, f := range rv.jsFiles(mod) {
+		imps, err := rv.importsOf(f.id)
+		if err != nil {
+			return ""
+		}
+		for _, im := range imps {
+			if im.name == "default" && im.alias == "" && im.qual != "" {
+				if n := rv.jsDefaultAt(im.qual, f.path, depth+1); n != "" {
+					return n
+				}
+			}
 		}
 	}
 	return ""
@@ -330,8 +390,8 @@ func (rv *resolver) jsDefaultName(spec, from string) string {
 // imported one passes on whole (export * as ns from './x'), and its name
 // is definition s.
 func (rv *resolver) jsPassedModule(spec, ns, name, from string, s Sym) int {
-	mod, relative := jsSpec(spec, from)
-	if !relative {
+	mod, found := rv.jsResolve(spec, from)
+	if !found {
 		return reachNo
 	}
 	best := reachNo

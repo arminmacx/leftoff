@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -258,7 +259,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		firstErr = ctx.Err()
 	}
 	if firstErr == nil && sweep {
-		firstErr = db.Finish(ctx, pid, head(ctx, root), goModule(root), extract.Languages(), time.Now())
+		firstErr = db.Finish(ctx, pid, head(ctx, root), goModule(root), jsPackages(root, paths), extract.Languages(), time.Now())
 	}
 	if opts.Progress != nil {
 		opts.Progress(done, total)
@@ -355,6 +356,47 @@ func goModule(root string) string {
 		}
 	}
 	return ""
+}
+
+// jsPackages are the project's package.json files that name a package
+// (paths: the project's files; dependencies' own aren't among them).
+func jsPackages(root string, paths []string) []codemap.JSPackage {
+	var out []codemap.JSPackage
+	for _, p := range paths {
+		if path.Base(p) != "package.json" || !ownPackage(p) {
+			continue
+		}
+		f := filepath.Join(root, filepath.FromSlash(p))
+		if info, err := os.Stat(f); err != nil || info.Size() > MaxFileBytes {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if pkg, ok := codemap.ParsePackage(path.Dir(p), data); ok {
+			out = append(out, pkg)
+		}
+	}
+	return out
+}
+
+// notPackageDirs hold package.json files that aren't the project's
+// packages: dependencies, and test fixtures that may borrow a real
+// dependency's name (fixtures/react/package.json).
+var notPackageDirs = map[string]bool{"node_modules": true, "fixtures": true, "__fixtures__": true, "__mocks__": true}
+
+// ownPackage: package.json at p is one of the project's packages.
+func ownPackage(p string) bool {
+	if codemap.IsTestPath(p) {
+		return false
+	}
+	for _, dir := range strings.Split(path.Dir(p), "/") {
+		if notPackageDirs[dir] {
+			return false
+		}
+	}
+	return true
 }
 
 // head is the project's current git commit, "" outside git.

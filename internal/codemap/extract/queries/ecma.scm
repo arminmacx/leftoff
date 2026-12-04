@@ -122,3 +122,42 @@
   (export_clause (export_specifier name: (identifier) @name alias: (identifier) @_as))
   !source
   (#eq? @_as "default")) @ref.export
+
+; CommonJS's default: what module.exports is set to, also through a chain
+; (exports = module.exports = f, module.exports = exports = f). A function
+; or class written there under a name is defined there too.
+(assignment_expression
+  left: (member_expression object: (identifier) @_module property: (property_identifier) @_exports)
+  right: [
+    (identifier) @name
+    (function_expression name: (identifier) @name)
+    (class name: (_) @name)
+    (assignment_expression right: [
+      (identifier) @name
+      (function_expression name: (identifier) @name)
+      (class name: (_) @name)
+    ])
+  ]
+  (#eq? @_module "module") (#eq? @_exports "exports")) @ref.export
+(assignment_expression
+  left: (member_expression object: (identifier) @_module property: (property_identifier) @_exports)
+  right: [
+    (function_expression name: (identifier) @name)
+    (assignment_expression right: (function_expression name: (identifier) @name))
+  ]
+  (#eq? @_module "module") (#eq? @_exports "exports")) @def.function
+(assignment_expression
+  left: (member_expression object: (identifier) @_module property: (property_identifier) @_exports)
+  right: [
+    (class name: (_) @name)
+    (assignment_expression right: (class name: (_) @name))
+  ]
+  (#eq? @_module "module") (#eq? @_exports "exports")) @def.class
+; module.exports = require('./lib/m') passes that module's value on, as
+; export { default } from './lib/m' does (@passed: the name "default").
+(assignment_expression
+  left: (member_expression object: (identifier) @_module property: (property_identifier) @passed)
+  right: (call_expression
+    function: (identifier) @_require
+    arguments: (arguments . (string (string_fragment) @qualifier) .))
+  (#eq? @_module "module") (#eq? @passed "exports") (#eq? @_require "require")) @ref.import

@@ -37,24 +37,28 @@ func whereOf(s Sym) where { return where{s.FileID, s.Path, s.Lang} }
 // resolver works out recorded types for one question, remembering what it
 // read. The first error stops it; later answers are "not known".
 type resolver struct {
-	d         *DB
-	ctx       context.Context
-	key       string
-	goMod     string
-	imports   map[int64][]ref
-	byName    map[string][]Sym
-	cache     map[string]typeOf
-	pyBases   map[pyClass][]string // loadPyBases
-	pyByName  map[string][]pyClass
-	inherit   map[string]bool // inherits' answers
-	override  map[string]bool // overridden's answers
-	jsMods    map[string][]jsFile
-	jsExports map[int64][]string // jsDefaults
-	err       error
+	d            *DB
+	ctx          context.Context
+	key          string
+	goMod        string
+	imports      map[int64][]ref
+	byName       map[string][]Sym
+	cache        map[string]typeOf
+	pyBases      map[pyClass][]string // loadPyBases
+	pyByName     map[string][]pyClass
+	inherit      map[string]bool // inherits' answers
+	override     map[string]bool // overridden's answers
+	jsMods       map[string][]jsFile
+	jsExports    map[int64][]string    // jsDefaults
+	jsPkgs       []JSPackage           // jsPackages
+	jsReachMemo  map[string]*jsReached // jsReachable
+	fileSyms     map[int64][]Sym       // symsOf
+	fileInherits map[int64][]ref       // inheritsIn
+	err          error
 }
 
 func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
-	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}}
+	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}, fileSyms: map[int64][]Sym{}, jsReachMemo: map[string]*jsReached{}, fileInherits: map[int64][]ref{}}
 }
 
 // certainty is certainty() with types: a call through a value whose type
@@ -66,6 +70,10 @@ func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
 func (rv *resolver) certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) string {
 	if family(r.lang) != family(s.Lang) {
 		return "" // a name alike in another language
+	}
+	if isSuperCall(r) {
+		rv.imports[r.fileID] = imps
+		return rv.superCertainty(s, r)
 	}
 	if isJS(s.Lang) {
 		rv.imports[r.fileID] = imps
@@ -282,6 +290,43 @@ func (rv *resolver) importsOf(fileID int64) ([]ref, error) {
 	}
 	rv.imports[fileID] = m[fileID]
 	return m[fileID], nil
+}
+
+// filesOf are files' definitions and imports, each file read once (a
+// resolver shared across questions reads a file the next one needs again).
+func (rv *resolver) filesOf(ids []int64) (map[int64][]Sym, map[int64][]ref, error) {
+	var noSyms, noImps []int64
+	for _, id := range ids {
+		if _, ok := rv.fileSyms[id]; !ok {
+			noSyms = append(noSyms, id)
+		}
+		if _, ok := rv.imports[id]; !ok {
+			noImps = append(noImps, id)
+		}
+	}
+	if len(noSyms) > 0 {
+		m, err := rv.d.fileSyms(rv.ctx, noSyms)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, id := range noSyms {
+			rv.fileSyms[id] = m[id]
+		}
+	}
+	if len(noImps) > 0 {
+		m, err := rv.d.fileImports(rv.ctx, noImps)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, id := range noImps {
+			rv.imports[id] = m[id]
+		}
+	}
+	syms, imps := map[int64][]Sym{}, map[int64][]ref{}
+	for _, id := range ids {
+		syms[id], imps[id] = rv.fileSyms[id], rv.imports[id]
+	}
+	return syms, imps, nil
 }
 
 // overridden: in Python, t is a Protocol, or one of the same-named methods

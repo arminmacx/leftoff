@@ -3,6 +3,7 @@ package codemap
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -111,9 +112,17 @@ func (d *DB) SetProgress(ctx context.Context, projectID int64, state string, don
 
 // Finish marks a full read of the project done in languages langs, at git
 // commit head, with the Go module path its go.mod names ("" without one).
-func (d *DB) Finish(ctx context.Context, projectID int64, head, goModule string, langs []string, at time.Time) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE projects SET state = 'ready', head = ?, go_module = ?, langs = ?, indexed_at = ?, done = total WHERE id = ?`,
-		head, goModule, strings.Join(langs, " "), at.UnixMilli(), projectID)
+func (d *DB) Finish(ctx context.Context, projectID int64, head, goModule string, jsPackages []JSPackage, langs []string, at time.Time) error {
+	pkgs := ""
+	if len(jsPackages) > 0 {
+		b, err := json.Marshal(jsPackages)
+		if err != nil {
+			return err
+		}
+		pkgs = string(b)
+	}
+	_, err := d.db.ExecContext(ctx, `UPDATE projects SET state = 'ready', head = ?, go_module = ?, js_packages = ?, langs = ?, indexed_at = ?, done = total WHERE id = ?`,
+		head, goModule, pkgs, strings.Join(langs, " "), at.UnixMilli(), projectID)
 	return err
 }
 

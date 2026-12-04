@@ -146,7 +146,38 @@ import ./utils|setCharset| 2 from=-
 import ./f|format|fmt 2 from=-
 call this|json| 4 from=res.send
 call utils|etag| 4 from=res.send
+export |createApplication| 8 from=-
 `)
+}
+
+// CommonJS's default: what module.exports is set to (through a chain, or
+// a named function or class written there), or another module's, passed on.
+func TestCommonJSDefault(t *testing.T) {
+	for _, c := range []struct{ src, symbols, refs string }{
+		{"exports = module.exports = app;\n", "", "export |app| 1 from=-"},
+		{"module.exports = exports = app;\n", "", "export |app| 1 from=-"},
+		{"module.exports = function compile(a) {\n  return a;\n};\n",
+			"function compile 1-3 parent=- exported=true | module.exports = function compile(a) |",
+			"export |compile| 1 from=compile"},
+		{"module.exports = class Store {\n  get() {}\n};\n",
+			"class Store 1-3 parent=- exported=true | module.exports = class Store |\nmethod Store.get 2-2 parent=Store exported=true | get() |",
+			"export |Store| 1 from=Store"},
+		{"module.exports = exports = function make() {};\n",
+			"function make 1-1 parent=- exported=true | module.exports = exports = function make() |",
+			"export |make| 1 from=make"},
+		{"exports = module.exports = class Box {};\n",
+			"class Box 1-1 parent=- exported=true | module.exports = class Box |",
+			"export |Box| 1 from=Box"},
+		{"module.exports = require('./lib/express');\n", "", "import ./lib/express|default| 1 from=-"},
+		{"module.exports = function () {};\nmodule.exports = { a: 1 };\n", "", ""},
+	} {
+		r, err := File("m.js", []byte(c.src))
+		if err != nil || r.HasError {
+			t.Fatal(c.src, err)
+		}
+		check(t, c.src+" symbols", symbols(r), c.symbols)
+		check(t, c.src+" refs", refs(r), c.refs)
+	}
 }
 
 func TestCommonJSHandlerIsNoMethod(t *testing.T) {

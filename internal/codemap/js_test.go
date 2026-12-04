@@ -3,6 +3,8 @@ package codemap_test
 import (
 	"context"
 	"testing"
+
+	"github.com/arminmacx/leftoff/internal/codemap"
 )
 
 // JavaScript and TypeScript: imports decide which definition a call
@@ -106,4 +108,112 @@ web/u2.ts:2 in  (worked out)`)
 twice web/lib/more.ts (worked out)
 Calc.make web/lib/math.ts (worked out)
 Button web/Button.jsx (worked out)`)
+}
+
+// A project imports itself by its package's name ('lib', 'lib/hooks'), and
+// a monorepo its packages by theirs: followed through package.json's
+// exports or main to the source the code map has (a build folder's file to
+// src), else a maybe in that package.
+func TestJSOwnPackages(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"package.json": `{"name": "lib", "exports": {
+			".": {"types": "./src/index.d.ts", "import": "./dist/lib.mjs"},
+			"./hooks": {"my-source": "./hooks/src/index.js", "import": "./hooks/dist/hooks.mjs"},
+			"./util/*": {"import": "./dist/util/*.js"},
+			"./evil": "../../outside.js"}}`,
+		"src/index.js":               "export { make } from './make';\n",
+		"src/make.js":                "export function make() {}\n",
+		"hooks/src/index.js":         "export function useIt() {}\n",
+		"src/util/fmt.js":            "export function fmt() {}\n",
+		"test/a.test.js":             "import { make } from 'lib';\nimport { useIt } from 'lib/hooks';\nimport { fmt } from 'lib/util/fmt';\nmake(); useIt(); fmt();\n",
+		"test/b.test.js":             "import { make } from '../';\nmake();\n",
+		"packages/ui/package.json":   `{"name": "@acme/ui", "main": "./dist/index.js"}`,
+		"packages/ui/src/index.ts":   "export function Button() {}\n",
+		"packages/gone/package.json": `{"name": "@acme/gone", "main": "./dist/index.js"}`,
+		"packages/gone/lib/x.ts":     "export function gx() {}\n",
+		"app/x.ts":                   "import { Button } from '@acme/ui';\nimport { gx } from '@acme/gone';\nexport function page() { Button(); gx() }\n",
+	})
+	check := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", what, got, want)
+		}
+	}
+	check("by the package's name, and its folder", callers(t, db, key, one(t, db, key, "make", "src/make.js")), `test/a.test.js:4 in  (worked out)
+test/b.test.js:2 in  (worked out)`)
+	check("a subpath", callers(t, db, key, one(t, db, key, "useIt", "hooks/src/index.js")), `test/a.test.js:4 in  (worked out)`)
+	check("a subpath pattern, built from src", callers(t, db, key, one(t, db, key, "fmt", "src/util/fmt.js")), `test/a.test.js:4 in  (worked out)`)
+	check("a workspace package", calls(t, db, key, one(t, db, key, "page", "app/x.ts")), `Button packages/ui/src/index.ts (worked out)
+gx packages/gone/lib/x.ts (unclear)`)
+}
+
+// A test fixture's package.json borrowing a dependency's name isn't one of
+// the project's packages.
+func TestJSFixturePackage(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"fixtures/react/package.json": `{"name": "react", "main": "index.js"}`,
+		"fixtures/react/index.js":     "export function createElement() {}\n",
+		"app.js":                      "import { createElement } from 'react';\ncreateElement();\n",
+	})
+	if got := callers(t, db, key, one(t, db, key, "createElement", "fixtures/react/index.js")); got != "" {
+		t.Fatalf("the fixture's callers: %s", got)
+	}
+}
+
+// Most called by kind: calls through default imports under another name
+// count only for definitions of the kinds asked for.
+func TestTopCalledDefaultsByKind(t *testing.T) {
+	files := map[string]string{"k.js": "export class K {}\nnew K();\n"}
+	for _, f := range []string{"f1", "f2", "f3"} {
+		files[f+".js"] = "export default function " + f + "() {}\n"
+		files["use-"+f+".js"] = "import X from './" + f + "';\nX(); X();\n"
+	}
+	db, key := mapOf(t, files)
+	top, err := db.TopCalled(context.Background(), key, []string{"class"}, 1)
+	if err != nil || len(top) != 1 || top[0].Qname != "K" {
+		t.Fatalf("most called classes: %+v %v", top, err)
+	}
+}
+
+// A package.json's exports outside its package are not followed.
+func TestParsePackage(t *testing.T) {
+	p, ok := codemap.ParsePackage("pkg", []byte(`{"name": "p", "exports": {".": "./a.js", "./x": "../b.js", "./y": "/etc/c.js"}, "main": "z.js"}`))
+	if !ok || len(p.Entries) != 1 || len(p.Entries["."]) != 1 || p.Entries["."][0] != "pkg/a.js" {
+		t.Fatalf("%v %+v", ok, p)
+	}
+	if _, ok := codemap.ParsePackage(".", []byte(`{"private": true}`)); ok {
+		t.Fatal("a package.json without a name is no package")
+	}
+}
+
+// CommonJS: what module.exports is set to is the module's default, called
+// through the name a require keeps the module in, also when an index file
+// passes it on (module.exports = require('./lib/express')).
+func TestCommonJSDefaultCallers(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"lib/express.js": "function createApplication() {}\nexports = module.exports = createApplication;\n",
+		"index.js":       "module.exports = require('./lib/express');\n",
+		"test/app.js":    "var express = require('../');\nfunction setup() { express() }\n",
+		"examples/x.js":  "const app = require('../lib/express');\napp();\n",
+		"other.js":       "function helper() {}\nmodule.exports = { helper };\n",
+		"use.js":         "const h = require('./other');\nh();\n",
+		"web/d.js":       "export default function dflt() {}\n",
+		"web/star.js":    "export * from './d';\n",
+		"web/use.js":     "import X from './star';\nX();\n",
+	})
+	check := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", what, got, want)
+		}
+	}
+	check("callers", callers(t, db, key, one(t, db, key, "createApplication", "lib/express.js")), `examples/x.js:2 in  (worked out)
+test/app.js:2 in setup (worked out)`)
+	check("calls", calls(t, db, key, one(t, db, key, "setup", "test/app.js")), `createApplication lib/express.js (worked out)`)
+	check("an object of exports isn't one of them", callers(t, db, key, one(t, db, key, "helper", "other.js")), ``)
+	check("export * passes no default on", callers(t, db, key, one(t, db, key, "dflt", "web/d.js")), ``)
+	top, err := db.TopCalled(context.Background(), key, nil, 5)
+	if err != nil || len(top) == 0 || top[0].Qname != "createApplication" || top[0].Sure != 1 {
+		t.Fatalf("most called (calls under the name a require keeps the module in): %+v %v", top, err)
+	}
 }

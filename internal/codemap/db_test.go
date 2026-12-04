@@ -31,7 +31,7 @@ func TestOpenUpgradesOlderSchema(t *testing.T) {
 		t.Fatalf("after the upgrade: %q %v", m, err)
 	}
 	id, _ := d.Project(ctx, "/p", "/p")
-	if err := d.Finish(ctx, id, "", "example.com/m", []string{"go"}, time.Now()); err != nil {
+	if err := d.Finish(ctx, id, "", "example.com/m", nil, []string{"go"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := d.goModule(ctx, "/p"); m != "example.com/m" {
@@ -92,10 +92,37 @@ func TestUpgradeRecordsOnlyLanguagesRead(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("%d changes after deleting b.js", n)
 	}
-	if err := d.Finish(ctx, id, "", "", []string{"go", "python", "javascript"}, time.Now()); err != nil {
+	if err := d.Finish(ctx, id, "", "", nil, []string{"go", "python", "javascript"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if record, _ := d.Recorded(ctx, id); !record["javascript"] {
 		t.Fatalf("after a full read: %v", record)
+	}
+}
+
+// A code map from the build with four schema steps gets the packages
+// column added when opened.
+func TestUpgradeAddsPackages(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v := 0; v < 4; v++ {
+		if _, err := old.Exec(migrations[v]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Exec(`PRAGMA user_version = 4`)
+	old.Close()
+	d, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	id, _ := d.Project(ctx, "/p", "/p")
+	if err := d.Finish(ctx, id, "", "", []JSPackage{{Name: "lib", Dir: "."}}, []string{"javascript"}, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }

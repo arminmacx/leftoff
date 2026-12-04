@@ -242,6 +242,8 @@ func File(path string, src []byte) (*Result, error) {
 				alias = text
 			case c.Name == "default": // import X from './m': the module's default export, here named X
 				name, alias = "default", text
+			case c.Name == "passed": // module.exports = require('./m'): m's default, passed on
+				name = "default"
 			case c.Name == "receiver":
 				recv = text
 			case c.Name == "doc":
@@ -435,16 +437,21 @@ func signature(n *gts.Node, gl *gts.Language, src []byte) string {
 	return cut(sig, MaxSignature)
 }
 
-// jsFunctions are JavaScript's function values: a name holding one has
-// its signature cut where the function's body starts.
-var jsFunctions = map[string]bool{"arrow_function": true, "function_expression": true, "generator_function": true}
+// jsFunctions are JavaScript's function (and class) values: a name holding
+// one has its signature cut where the body starts.
+var jsFunctions = map[string]bool{"arrow_function": true, "function_expression": true, "generator_function": true, "class": true}
 
-// valueOf is what a declaration or assignment gives its name.
+// valueOf is what a declaration or assignment gives its name (through a
+// chain: module.exports = exports = function f).
 func valueOf(n *gts.Node, gl *gts.Language) *gts.Node {
-	if v := n.ChildByFieldName("value", gl); v != nil {
-		return v
+	v := n.ChildByFieldName("value", gl)
+	if v == nil {
+		v = n.ChildByFieldName("right", gl)
 	}
-	return n.ChildByFieldName("right", gl)
+	for v != nil && v.Type(gl) == "assignment_expression" {
+		v = v.ChildByFieldName("right", gl)
+	}
+	return v
 }
 
 // commentBefore is the comment written right above a definition (or above

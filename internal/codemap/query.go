@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -254,8 +255,9 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 		return nil, 0, err
 	}
 	if isJS(s.Lang) && s.Qname == s.Name {
-		// s as its file's default export, imported under another name: import Btn from './Button'; Btn()
-		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs i ON i.file_id = r.file_id AND i.kind = 'import' AND i.name = 'default' AND i.alias = r.name
+		// s as its file's default export, imported under another name: import Btn from './Button'; Btn(),
+		// or the module kept in a name: const express = require('./lib/express'); express()
+		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs i ON i.file_id = r.file_id AND i.kind = 'import' AND (i.name = 'default' OR i.qualifier = '') AND i.alias = r.name
 			WHERE r.name <> ?1 AND r.qualifier = '' AND p.key = ?2 AND r.kind IN (`+kinds+`)
 			AND EXISTS (SELECT 1 FROM refs e WHERE e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1)`, s.Name, key, s.FileID)); err != nil {
 			return nil, 0, err
@@ -265,20 +267,16 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 	if err != nil {
 		return nil, 0, err
 	}
-	goMod, err := d.goModule(ctx, key)
-	if err != nil {
-		return nil, 0, err
-	}
-	symsOf, err := d.fileSyms(ctx, fileIDs)
-	if err != nil {
-		return nil, 0, err
-	}
-	importsOf, err := d.fileImports(ctx, fileIDs)
-	if err != nil {
-		return nil, 0, err
-	}
 	if rv == nil {
+		goMod, err := d.goModule(ctx, key)
+		if err != nil {
+			return nil, 0, err
+		}
 		rv = d.resolver(ctx, key, goMod)
+	}
+	symsOf, importsOf, err := rv.filesOf(fileIDs)
+	if err != nil {
+		return nil, 0, err
 	}
 	var uses []Use
 	for _, r := range cands {
@@ -352,6 +350,12 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 		lookup := r.name
 		if r.qual == "" { // a local name an import gave: from m import f as g; g()
 			for _, im := range imps {
+				if im.alias == r.name && im.qual == "" && isJS(r.lang) {
+					// a module kept in a name and called (const express = require('./lib/express'); express()): its default export
+					if n := rv.jsDefaultName(im.name, r.path); n != "" {
+						lookup = n
+					}
+				}
 				if im.alias == r.name && im.qual != "" {
 					lookup = im.name
 					if im.name == "default" { // import X from './m': the module's default export
@@ -645,7 +649,7 @@ func (d *DB) TopCalled(ctx context.Context, key string, kinds []string, limit in
 	if kinds == nil {
 		kindOK, kindArgs = "s.kind NOT IN ('const', 'var')", nil
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT r.name FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id
+	rows, err := d.db.QueryContext(ctx, `SELECT r.name, count(*) FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id
 		WHERE p.key = ? AND r.kind IN ('call', 'inherit') AND r.name IN (SELECT s.name FROM symbols s JOIN files sf ON sf.id = s.file_id
 			JOIN projects sp ON sp.id = sf.project_id WHERE sp.key = ? AND `+kindOK+`)
 		GROUP BY r.name ORDER BY count(*) DESC, r.name LIMIT ?`, append(append([]any{key, key}, kindArgs...), limit*TopCandidates)...)
@@ -653,13 +657,16 @@ func (d *DB) TopCalled(ctx context.Context, key string, kinds []string, limit in
 		return nil, err
 	}
 	var names []string
+	count := map[string]int{}
 	for rows.Next() {
 		var n string
-		if err := rows.Scan(&n); err != nil {
+		var c int
+		if err := rows.Scan(&n, &c); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		names = append(names, n)
+		count[n] = c
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -667,9 +674,30 @@ func (d *DB) TopCalled(ctx context.Context, key string, kinds []string, limit in
 	}
 	bctx, cancel := context.WithTimeout(ctx, TopBudget)
 	defer cancel()
-	var out []Called
 	late := func(err error) bool { return err != nil && bctx.Err() != nil && ctx.Err() == nil } // the budget ran out: keep what's counted
-	var rv *resolver
+	goMod, err := d.goModule(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	rv := d.resolver(bctx, key, goMod) // one for all: what it reads about types is read once
+	if err := d.countDefaults(key, rv, kinds, count, time.Now().Add(TopDefaultsBudget)); err != nil && !late(err) {
+		return nil, err
+	}
+	for n := range count {
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	sort.SliceStable(names, func(i, j int) bool {
+		if count[names[i]] != count[names[j]] {
+			return count[names[i]] > count[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	if len(names) > limit*TopCandidates {
+		names = names[:limit*TopCandidates]
+	}
+	var out []Called
 names:
 	for _, name := range names {
 		defs, err := d.byName(bctx, key, name)
@@ -688,16 +716,6 @@ names:
 				continue
 			}
 			taken++
-			if rv == nil {
-				goMod, err := d.goModule(bctx, key)
-				if late(err) {
-					break names
-				}
-				if err != nil {
-					return nil, err
-				}
-				rv = d.resolver(bctx, key, goMod) // one for all: what it reads about types is read once
-			}
 			uses, _, err := d.callers(bctx, key, s, maxCount, rv)
 			if late(err) {
 				break names
@@ -725,6 +743,73 @@ names:
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// TopDefaultsBudget is the part of TopBudget countDefaults may take.
+const TopDefaultsBudget = TopBudget / 4
+
+// countDefaults adds to count (calls by name) JavaScript's calls through a
+// default import under another name (import Btn from './Button'; Btn(),
+// const express = require('./lib/express'); express()), under the name of
+// the definition the module exports, when one of that name is of the
+// kinds listed (kindIn) and not in a test file. It stops at until, keeping
+// what it counted.
+func (d *DB) countDefaults(key string, rv *resolver, kinds []string, count map[string]int, until time.Time) error {
+	rows, err := d.db.QueryContext(rv.ctx, `SELECT f.path, i.name, i.qualifier, i.alias, count(*) FROM
+		(SELECT DISTINCT i.file_id, i.name, i.qualifier, i.alias FROM refs i JOIN files f ON f.id = i.file_id JOIN projects p ON p.id = f.project_id
+			WHERE p.key = ? AND i.kind = 'import' AND (i.name = 'default' OR i.qualifier = '') AND i.alias <> ''
+			AND f.lang IN ('javascript', 'typescript', 'tsx')) i
+		JOIN files f ON f.id = i.file_id
+		JOIN refs r ON r.file_id = i.file_id AND r.name = i.alias AND r.qualifier = '' AND r.kind IN ('call', 'inherit')
+		GROUP BY i.file_id, i.name, i.qualifier, i.alias`, key)
+	if err != nil {
+		return err
+	}
+	type use struct {
+		path, spec, alias string
+		n                 int
+	}
+	var uses []use
+	for rows.Next() {
+		var u use
+		var name, qual string
+		if err := rows.Scan(&u.path, &name, &qual, &u.alias, &u.n); err != nil {
+			rows.Close()
+			return err
+		}
+		if u.spec = qual; name != "default" {
+			u.spec = name // a module kept in a name
+		}
+		uses = append(uses, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	listed := map[string]bool{}
+	for _, u := range uses {
+		if time.Now().After(until) {
+			break
+		}
+		n := rv.jsDefaultName(u.spec, u.path)
+		if n == "" || n == u.alias { // under its own name: counted already
+			continue
+		}
+		if _, ok := listed[n]; !ok {
+			for _, s := range rv.named(n) {
+				if kindIn(s.Kind, kinds) && !IsTestPath(s.Path) {
+					listed[n] = true
+					break
+				}
+			}
+		}
+		if listed[n] {
+			count[n] += u.n
+		} else {
+			listed[n] = false
+		}
+	}
+	return rv.err
 }
 
 // kindFilter is an SQL condition on s.kind for these kinds (none: any).

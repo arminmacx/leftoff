@@ -114,6 +114,11 @@ UPDATE files SET hash = '', mtime_ns = 0;
 -- in one of them is a change; one in a language read for the first time
 -- isn't (builds before this one read Go and Python).
 ALTER TABLE projects ADD COLUMN langs TEXT NOT NULL DEFAULT 'go python';
+`, `
+-- Its JavaScript packages (package.json files, as JSON): imports by their
+-- names. Recorded at the next full read; until then such imports are
+-- decided as before (by the names' paths).
+ALTER TABLE projects ADD COLUMN js_packages TEXT NOT NULL DEFAULT '';
 `}
 
 // Open opens (or creates) the code map in dataDir.
