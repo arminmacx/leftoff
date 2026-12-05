@@ -227,6 +227,7 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 	var cands []ref
 	var fileIDs []int64
 	seenFile := map[int64]bool{}
+	seenRef := map[[2]int64]bool{} // file and seq: a use two lookups find is one
 	scan := func(rows *sql.Rows, err error) error {
 		if err != nil {
 			return err
@@ -234,8 +235,14 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 		defer rows.Close()
 		for rows.Next() {
 			var r ref
-			if err := rows.Scan(&r.fileID, &r.path, &r.lang, &r.line, &r.kind, &r.name, &r.qual, &r.alias, &r.recv); err != nil {
+			var seq int64
+			if err := rows.Scan(&r.fileID, &r.path, &r.lang, &r.line, &r.kind, &r.name, &r.qual, &r.alias, &r.recv, &seq); err != nil {
 				return err
+			}
+			if k := [2]int64{r.fileID, seq}; seenRef[k] {
+				continue
+			} else {
+				seenRef[k] = true
 			}
 			cands = append(cands, r)
 			if !seenFile[r.fileID] {
@@ -245,7 +252,7 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 		}
 		return rows.Err()
 	}
-	const cols = `SELECT r.file_id, f.path, f.lang, r.line, r.kind, r.name, r.qualifier, r.alias, r.recv
+	const cols = `SELECT r.file_id, f.path, f.lang, r.line, r.kind, r.name, r.qualifier, r.alias, r.recv, r.seq
 		FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id`
 	if err := scan(d.db.QueryContext(ctx, cols+` WHERE r.name = ? AND p.key = ? AND r.kind IN (`+kinds+`)`, s.Name, key)); err != nil {
 		return nil, 0, err
@@ -262,9 +269,15 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 			AND EXISTS (SELECT 1 FROM refs e WHERE e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1 AND e.alias = '')`, s.Name, key, s.FileID)); err != nil {
 			return nil, 0, err
 		}
-		// s exported under other names (export { _enum as enum }; z.enum()): uses by those
+		// s exported under other names (export { _enum as enum }; z.enum()): uses by those,
+		// and by a local name an import of one gave (import { b as q }; q())
 		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs e ON e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1 AND e.alias <> ''
 			WHERE r.name = e.alias AND p.key = ?2 AND r.kind IN (`+kinds+`)`, s.Name, key, s.FileID)); err != nil {
+			return nil, 0, err
+		}
+		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs e ON e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1 AND e.alias <> ''
+			JOIN refs i ON i.file_id = r.file_id AND i.kind = 'import' AND i.name = e.alias AND i.alias <> ''
+			WHERE r.name = i.alias AND r.qualifier = '' AND p.key = ?2 AND r.kind IN (`+kinds+`)`, s.Name, key, s.FileID)); err != nil {
 			return nil, 0, err
 		}
 	}

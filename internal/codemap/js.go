@@ -309,6 +309,9 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 				}
 				return reached(rv.jsReach(spec, "default", r.path, s))
 			}
+			if _, found := rv.jsResolve(im.qual, r.path); !found && im.name != s.Name {
+				return "" // another name from a module not followed: not s
+			}
 			return reached(rv.jsReach(im.qual, im.name, r.path, s)) // import { f } from './m'; f(), also f exported as another's name
 		}
 		if !sameFile && !method && len(imps) == 0 && !rv.jsIsModule(s.FileID) && !rv.jsDefinedAt(r, in) {

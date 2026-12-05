@@ -132,45 +132,50 @@ ALTER TABLE projects ADD COLUMN js_packages TEXT NOT NULL DEFAULT '';
 // comes back, until they change.
 var contentSteps = []struct{ name, sql string }{
 	// JavaScript files read before modules were marked (refs of kind
-	// module) and renamed exports recorded (export refs with an alias) are
-	// read again (their definitions are the same, so no change is
-	// recorded).
+	// module) are read again (their definitions are the same, so no change
+	// is recorded).
 	{"js-modules", `UPDATE files SET hash = '', mtime_ns = 0 WHERE lang IN ('javascript', 'typescript', 'tsx')`},
+	// Renamed exports, import module marks, JavaScript's default keyword
+	// forms: read again likewise (a map that ran js-modules before they
+	// were recorded gets them too).
+	{"js-exports", `UPDATE files SET hash = '', mtime_ns = 0 WHERE lang IN ('javascript', 'typescript', 'tsx')`},
+	// Definitions exported under another name, looked up by that name.
+	// An index adds nothing older builds can't read, so it is a step, not
+	// a schema version.
+	{"export-alias-index", `CREATE INDEX IF NOT EXISTS refs_by_export_alias ON refs (alias) WHERE kind = 'export'`},
 }
 
 // Open opens (or creates) the code map in dataDir. One written by a newer
 // leftoff is left as it is (ErrNewer): an AI session started before an
 // update still runs the older build, and the newer one keeps the changes
-// recorded in it. Steps are left to the indexer: a reader (a hook among
-// them) doesn't wait for a write.
+// recorded in it. Content steps are left to the indexer, so a reader (a
+// hook among them) doesn't wait for one; an older schema is still brought
+// up to date here, as the reader's questions need it.
 func Open(ctx context.Context, dataDir string) (*DB, error) {
 	return open(ctx, filepath.Join(dataDir, FileName), false)
 }
 
 // Forget drops project key from the code map in dataDir (a folder made
-// private), also from one a newer leftoff wrote. Later schemas keep this
-// so: a project is its row in projects, and what is read from it goes with
-// the row.
+// private), also from one a newer leftoff wrote: no upgrade is run, and
+// only a project that is there is written. Later schemas keep this so: a
+// project is its row in projects, and what is read from it goes with the
+// row.
 func Forget(ctx context.Context, dataDir, key string) error {
 	path := filepath.Join(dataDir, FileName)
 	if _, err := os.Stat(path); err != nil {
 		return nil // no code map
 	}
-	d, err := Open(ctx, dataDir)
-	if errors.Is(err, ErrNewer) {
-		db, err := sql.Open("sqlite", path+fmt.Sprintf("?_pragma=busy_timeout(%d)", BusyTimeout.Milliseconds())+"&_pragma=foreign_keys(1)")
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		_, err = db.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, key)
-		return err
-	}
+	db, err := sql.Open("sqlite", path+fmt.Sprintf("?_pragma=busy_timeout(%d)", BusyTimeout.Milliseconds())+"&_pragma=foreign_keys(1)")
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	return d.DropProject(ctx, key)
+	defer db.Close()
+	var there bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE key = ?)`, key).Scan(&there); err != nil || !there {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, key)
+	return err
 }
 
 // OpenToWrite is Open for the indexer, always the installed build: a code

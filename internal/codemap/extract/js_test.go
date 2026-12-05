@@ -268,6 +268,8 @@ func TestRenamedExports(t *testing.T) {
 		"function c() {}\nexports.b = c;\nexports.c = c;\n":                  "export |c|b 2 from=-",
 		"function c() {}\nmodule.exports.b = c;\n":                           "export |c|b 2 from=-",
 		"function c() {}\nfunction a() {}\nmodule.exports = { b: c, a };\n":  "export |c|b 3 from=-",
+		"function c() {}\nexports.default = c;\n":                            "export |c|default 2 from=-",
+		"function f() { exports.b = c; }\n":                                  "",
 	} {
 		r, err := File("m.js", []byte(src))
 		if err != nil {

@@ -386,10 +386,21 @@ func TestJSRenamedExports(t *testing.T) {
 		"use-lib2.js":  "const lib2 = require('./lib2');\nlib2.b();\n",
 		"both.ts":      "function c() {}\nfunction d() {}\nexport { c as b };\nexport default d;\n",
 		"use-both.ts":  "import X from './both';\nfunction go() { X(); }\n",
+		"twice.ts":     "export function t() {}\nexport { t as u };\n",
+		"use-twice.ts": "import { t as u } from './twice';\nu();\n",
+		"use-q.ts":     "import { b as q } from './m';\nfunction go() { q(); }\n",
+		"lib/al.ts":    "export function f() {}\nexport function x() {}\n",
+		"use-al.ts":    "import { x as f } from '@/lib/al';\nf();\n",
+		"n.js":         "function c() {}\nfunction setup() {\n  function c() {}\n  exports.b = c;\n}\n",
+		"use-n.js":     "const n = require('./n');\nn.b();\n",
 	})
 	same(t, "through export *", callers(t, db, key, one(t, db, key, "_enum", "z/schemas.ts")), `z/use.ts:2 in go (worked out)`)
 	same(t, "calls", calls(t, db, key, one(t, db, key, "go", "z/use.ts")), `_enum z/schemas.ts (worked out)`)
-	same(t, "a named import", callers(t, db, key, one(t, db, key, "c", "m.ts")), `use-m.ts:2 in  (worked out)`)
+	same(t, "a named import; one under another local name", callers(t, db, key, one(t, db, key, "c", "m.ts")), `use-m.ts:2 in  (worked out)
+use-q.ts:2 in go (worked out)`)
+	same(t, "found by two lookups, listed once", callers(t, db, key, one(t, db, key, "t", "twice.ts")), `use-twice.ts:2 in  (worked out)`)
+	same(t, "another name from a path not followed", callers(t, db, key, one(t, db, key, "f", "lib/al.ts")), ``)
+	same(t, "exports.b = c inside a function", callers(t, db, key, one(t, db, key, "c", "n.js")), ``)
 	same(t, "module.exports = { b: c }", callers(t, db, key, one(t, db, key, "c", "lib.js")), `use-lib.js:2 in  (worked out)
 use-lib.js:4 in  (worked out)`)
 	same(t, "its own b, called in its file", callers(t, db, key, one(t, db, key, "b", "lib.js")), `lib.js:4 in  (written)`)

@@ -274,8 +274,8 @@ func File(path string, src []byte) (*Result, error) {
 			}
 			module, name = true, "module"
 		}
-		if kind == "export" && alias == "default" {
-			alias = "" // export { f as default }: the default export
+		if kind == "export" && alias == "default" && node.Type(l.gl) == "export_statement" {
+			alias = "" // export { f as default }: the default export (CommonJS's exports.default = f is a renamed one)
 		}
 		if kind == "export" && alias == name {
 			continue // exports.f = f: exported under its own name, nothing to record

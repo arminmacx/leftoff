@@ -236,3 +236,31 @@ func TestForgetInNewer(t *testing.T) {
 		t.Fatalf("projects %d, files %d", projects, files)
 	}
 }
+
+// Forget writes only when the project is there: with the indexer writing,
+// a hook in a private folder never read doesn't wait.
+func TestForgetAbsentDoesNotWait(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	d, err := OpenToWrite(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(ctx, `ROLLBACK`)
+	start := time.Now()
+	if err := Forget(ctx, dir, "/never-read"); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > BusyTimeout/2 {
+		t.Fatalf("waited %v", took)
+	}
+}
