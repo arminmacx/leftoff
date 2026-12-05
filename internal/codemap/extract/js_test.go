@@ -227,6 +227,7 @@ func TestModule(t *testing.T) {
 		"module.exports = f;\nfunction f() {}\n":           1,
 		"function f() {}\nf();\nimport('./x.js');\n":       0,
 		"const exportsCount = 1;\n":                        0,
+		"import './setup.js';\nfunction f() {}\n":          1,
 	} {
 		r, err := File("m.js", []byte(src))
 		if err != nil {

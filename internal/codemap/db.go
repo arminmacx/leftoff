@@ -121,12 +121,16 @@ ALTER TABLE projects ADD COLUMN langs TEXT NOT NULL DEFAULT 'go python';
 ALTER TABLE projects ADD COLUMN js_packages TEXT NOT NULL DEFAULT '';
 `}
 
-// steps are changes to a code map's contents that leave its schema as it
+// contentSteps are changes to a code map's contents that leave its schema as it
 // is, each done once (recorded in the table steps): builds that know the
 // schema go on reading it. A new schema version is only for what older
 // builds can't read, since builds up to 0.29.0-beta.4 delete a code map
 // newer than they know.
-var steps = []struct{ name, sql string }{
+//
+// A step is done once per code map: files an older build reads again after
+// it (an older leftoff installed again) aren't redone when the newer one
+// comes back, until they change.
+var contentSteps = []struct{ name, sql string }{
 	// JavaScript files read before modules were marked (refs of kind
 	// module) are read again (their definitions are the same, so no change
 	// is recorded).
@@ -136,9 +140,36 @@ var steps = []struct{ name, sql string }{
 // Open opens (or creates) the code map in dataDir. One written by a newer
 // leftoff is left as it is (ErrNewer): an AI session started before an
 // update still runs the older build, and the newer one keeps the changes
-// recorded in it.
+// recorded in it. Steps are left to the indexer: a reader (a hook among
+// them) doesn't wait for a write.
 func Open(ctx context.Context, dataDir string) (*DB, error) {
-	return open(ctx, filepath.Join(dataDir, FileName))
+	return open(ctx, filepath.Join(dataDir, FileName), false)
+}
+
+// Forget drops project key from the code map in dataDir (a folder made
+// private), also from one a newer leftoff wrote. Later schemas keep this
+// so: a project is its row in projects, and what is read from it goes with
+// the row.
+func Forget(ctx context.Context, dataDir, key string) error {
+	path := filepath.Join(dataDir, FileName)
+	if _, err := os.Stat(path); err != nil {
+		return nil // no code map
+	}
+	d, err := Open(ctx, dataDir)
+	if errors.Is(err, ErrNewer) {
+		db, err := sql.Open("sqlite", path+fmt.Sprintf("?_pragma=busy_timeout(%d)", BusyTimeout.Milliseconds())+"&_pragma=foreign_keys(1)")
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		_, err = db.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, key)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.DropProject(ctx, key)
 }
 
 // OpenToWrite is Open for the indexer, always the installed build: a code
@@ -146,12 +177,12 @@ func Open(ctx context.Context, dataDir string) (*DB, error) {
 // starts over.
 func OpenToWrite(ctx context.Context, dataDir string) (*DB, error) {
 	path := filepath.Join(dataDir, FileName)
-	d, err := open(ctx, path)
+	d, err := open(ctx, path, true)
 	if errors.Is(err, ErrNewer) {
 		for _, p := range []string{path, path + "-wal", path + "-shm"} {
 			os.Remove(p)
 		}
-		d, err = open(ctx, path)
+		d, err = open(ctx, path, true)
 	}
 	return d, err
 }
@@ -159,7 +190,7 @@ func OpenToWrite(ctx context.Context, dataDir string) (*DB, error) {
 // ErrNewer: the code map was written by a newer leftoff.
 var ErrNewer = errors.New("the code map was written by a newer leftoff")
 
-func open(ctx context.Context, path string) (*DB, error) {
+func open(ctx context.Context, path string, write bool) (*DB, error) {
 	dsn := path + fmt.Sprintf("?_pragma=busy_timeout(%d)", BusyTimeout.Milliseconds()) +
 		"&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
@@ -167,7 +198,7 @@ func open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	d := &DB{db: db}
-	if err := d.migrate(ctx); err != nil {
+	if err := d.migrate(ctx, write); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -177,7 +208,9 @@ func open(ctx context.Context, path string) (*DB, error) {
 	return d, nil
 }
 
-func (d *DB) migrate(ctx context.Context) error {
+// migrate brings the schema up to this build's, and with steps (only the
+// indexer's, write) the contents.
+func (d *DB) migrate(ctx context.Context, steps bool) error {
 	var v int
 	if err := d.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
@@ -202,8 +235,10 @@ func (d *DB) migrate(ctx context.Context) error {
 			return err
 		}
 	}
-	// Steps: read which are done (a read, as on every open), write only
-	// when one isn't.
+	if !steps {
+		return nil
+	}
+	// Steps: read which are done, write only when one isn't.
 	done := map[string]bool{}
 	var has bool
 	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps')`).Scan(&has); err != nil {
@@ -229,7 +264,7 @@ func (d *DB) migrate(ctx context.Context) error {
 	} else if _, err := d.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS steps (name TEXT PRIMARY KEY) WITHOUT ROWID`); err != nil {
 		return err
 	}
-	for _, s := range steps {
+	for _, s := range contentSteps {
 		if done[s.name] {
 			continue
 		}

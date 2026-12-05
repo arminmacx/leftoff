@@ -296,8 +296,8 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 			}
 			return reached(rv.jsReach(im.qual, im.name, r.path, s)) // import { f } from './m'; f()
 		}
-		if !sameFile && !method && len(imps) == 0 && !rv.jsIsModule(r.fileID) && !rv.jsIsModule(s.FileID) && !rv.jsDefinedAt(r, in) {
-			return Unclear // page scripts (not modules) share their top-level names
+		if !sameFile && !method && len(imps) == 0 && !rv.jsIsModule(s.FileID) && !rv.jsDefinedAt(r, in) {
+			return Unclear // a page script's top-level names are global (a module's are its own)
 		}
 		return ""
 	}
@@ -354,16 +354,18 @@ func (rv *resolver) jsIsModule(fileID int64) bool {
 	return m
 }
 
-// jsDefinedAt: a definition named like call r's name is in its file where
-// the call sees it (at the top, or in a function around the call), so the
-// call reaches no other file's.
+// jsDefinedAt: a value named like call r's name is in its file where the
+// call sees it (in a function around the call, or at the top of a module),
+// so the call reaches no other file's. A page script's top-level one
+// doesn't hide another script's: they share the page's names, and the
+// one loaded last is called.
 func (rv *resolver) jsDefinedAt(r ref, in *Sym) bool {
 	for _, d := range rv.symsOf(r.fileID) {
-		if d.Name != r.name || isMethodKind(d.Kind) {
+		if d.Name != r.name || isMethodKind(d.Kind) || d.Kind == "interface" || d.Kind == "type" || d.Kind == "enum" {
 			continue
 		}
 		outer := strings.TrimSuffix(d.Qname, "."+d.Name)
-		if d.Qname == d.Name || in != nil && (in.Qname == outer || strings.HasPrefix(in.Qname, outer+".")) {
+		if d.Qname == d.Name && rv.jsIsModule(r.fileID) || d.Qname != d.Name && in != nil && (in.Qname == outer || strings.HasPrefix(in.Qname, outer+".")) {
 			return true
 		}
 	}

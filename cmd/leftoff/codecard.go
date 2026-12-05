@@ -26,16 +26,16 @@ func codeCardPart(ctx context.Context, dir, project, tool, session string) strin
 	if err != nil {
 		return ""
 	}
+	key := store.NormalizeProject(project)
+	if prefs.IsIgnored(project) {
+		codemap.Forget(ctx, dir, key) // made private: its code map goes
+		return ""
+	}
 	db, err := codemap.Open(ctx, dir)
 	if err != nil {
 		return ""
 	}
 	defer db.Close()
-	key := store.NormalizeProject(project)
-	if prefs.IsIgnored(project) {
-		db.DropProject(ctx, key) // made private: its code map goes
-		return ""
-	}
 	last, firstAt, mine, err := db.LastSession(ctx, key, tool, session, codeCardNames+1)
 	if err != nil || last == "" {
 		return ""

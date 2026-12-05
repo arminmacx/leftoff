@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -55,17 +56,20 @@ func (c *codeAPI) open(ctx context.Context, w http.ResponseWriter, project strin
 		writeJSON(w, http.StatusOK, map[string]any{"state": "", "private": prefs.IsIgnored(key)})
 		return nil, "", false
 	}
-	db, err := codemap.Open(ctx, c.dir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return nil, "", false
-	}
 	if prefs.IsIgnored(key) {
-		if err := db.DropProject(ctx, key); err != nil {
+		if err := codemap.Forget(ctx, c.dir, key); err != nil {
 			c.log.Warn("dropping a private folder's code map", "err", err)
 		}
-		db.Close()
 		writeJSON(w, http.StatusOK, map[string]any{"state": "", "private": true})
+		return nil, "", false
+	}
+	db, err := codemap.Open(ctx, c.dir)
+	if errors.Is(err, codemap.ErrNewer) {
+		writeError(w, http.StatusServiceUnavailable, "the code map was written by a newer leftoff than this helper runs: restart leftoff")
+		return nil, "", false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return nil, "", false
 	}
 	return db, key, true

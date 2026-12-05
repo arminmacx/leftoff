@@ -147,7 +147,14 @@ func TestUpgradeRereadsJS(t *testing.T) {
 	old.Exec(`INSERT INTO files (project_id, path, lang, size, mtime_ns, hash, indexed_at) VALUES (1, 'a.js', 'javascript', 1, 5, 'h', 1), (1, 'b.go', 'go', 1, 5, 'h', 1)`)
 	old.Exec(`PRAGMA user_version = 5`)
 	old.Close()
-	d, err := Open(ctx, dir)
+	if d, err := Open(ctx, dir); err != nil {
+		t.Fatal(err)
+	} else if files, _ := d.Files(ctx, 1); files["a.js"].Hash != "h" {
+		t.Fatal("a reader ran a step")
+	} else {
+		d.Close()
+	}
+	d, err := OpenToWrite(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +166,7 @@ func TestUpgradeRereadsJS(t *testing.T) {
 	// Once: a file read again since keeps its state.
 	d.db.Exec(`UPDATE files SET hash = 'h2' WHERE path = 'a.js'`)
 	d.Close()
-	if d, err = Open(ctx, dir); err != nil {
+	if d, err = OpenToWrite(ctx, dir); err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
@@ -201,4 +208,31 @@ func TestOpenNewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Close()
+}
+
+// A folder made private leaves the code map also when a newer leftoff
+// wrote it.
+func TestForgetInNewer(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	d, err := OpenToWrite(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := d.Project(ctx, "/private", "/private")
+	d.db.Exec(`INSERT INTO files (project_id, path, lang, size, mtime_ns, hash, indexed_at) VALUES (?, 'a.go', 'go', 1, 1, 'h', 1)`, id)
+	d.Project(ctx, "/other", "/other")
+	d.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations)+1))
+	d.Close()
+	if err := Forget(ctx, dir, "/private"); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sql.Open("sqlite", filepath.Join(dir, FileName))
+	defer db.Close()
+	var projects, files int
+	db.QueryRow(`SELECT count(*) FROM projects`).Scan(&projects)
+	db.QueryRow(`SELECT count(*) FROM files`).Scan(&files)
+	if projects != 1 || files != 0 {
+		t.Fatalf("projects %d, files %d", projects, files)
+	}
 }

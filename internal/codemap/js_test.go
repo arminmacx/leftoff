@@ -344,16 +344,27 @@ func TestTopCalledDefaultsAndOwn(t *testing.T) {
 }
 
 // Page scripts (no import or export) share their top-level names: a call
-// to another script's function is a maybe. A module's names are its own,
-// and a definition the call sees in its own file hides every other file's.
+// to another script's function is a maybe, from a module too, and from a
+// script defining that name as well (the one loaded last is called). A
+// module's names are its own; a definition the call sees in a function
+// around it, or at the top of its module, hides every other file's; a type
+// hides nothing.
 func TestJSPageScripts(t *testing.T) {
 	db, key := mapOf(t, map[string]string{
-		"site/util.js":  "function fmt() {}\nfunction stat() {}\n",
+		"site/util.js":  "function fmt() {}\nfunction stat() {}\nfunction draw() {}\n",
 		"site/page.js":  "fmt();\n",
-		"site/mod.js":   "export function run() { fmt(); stat(); }\nfunction later() { stat(); }\n",
-		"site/board.js": "function mount() {\n  function stat() {}\n  function card() { stat(); }\n}\nfunction other() { fmt(); }\nfunction fmt() {}\n",
+		"site/mod.js":   "export function run() { fmt(); }\nfunction later() { draw(); }\nfunction draw() {}\n",
+		"site/side.js":  "import './setup.js';\nexport function go() {}\n",
+		"site/board.js": "function mount() {\n  function stat() {}\n  function card() { stat(); }\n}\nfunction other() { draw(); go(); }\nfunction draw() {}\n",
+		"site/kind.ts":  "type fmt = number;\nfmt();\n",
+		"site/kindm.ts": "export type fmt = number;\nfmt();\n",
 	})
-	same(t, "a page script's", callers(t, db, key, one(t, db, key, "fmt", "site/util.js")), `site/page.js:1 in  (unclear)`)
-	same(t, "seen in its own file", callers(t, db, key, one(t, db, key, "stat", "site/util.js")), ``)
+	same(t, "a page script's", callers(t, db, key, one(t, db, key, "fmt", "site/util.js")), `site/kind.ts:2 in  (unclear)
+site/kindm.ts:2 in  (unclear)
+site/mod.js:1 in run (unclear)
+site/page.js:1 in  (unclear)`)
+	same(t, "seen in a function around the call", callers(t, db, key, one(t, db, key, "stat", "site/util.js")), ``)
 	same(t, "the one it sees", callers(t, db, key, one(t, db, key, "mount.stat", "site/board.js")), `site/board.js:3 in mount.card (written)`)
+	same(t, "another script's of the same name; not a module's own", callers(t, db, key, one(t, db, key, "draw", "site/util.js")), `site/board.js:5 in other (unclear)`)
+	same(t, "a module with only a side-effect import", callers(t, db, key, one(t, db, key, "go", "site/side.js")), ``)
 }

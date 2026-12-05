@@ -162,9 +162,9 @@
     arguments: (arguments . (string (string_fragment) @qualifier) .))
   (#eq? @_module "module") (#eq? @passed "exports") (#eq? @_require "require")) @ref.import
 
-; A module (export ..., CommonJS's exports): its top-level names are its
-; own, not shared with the page's other scripts (an import says so too).
-; Recorded once per file.
+; A module (import, export, CommonJS's exports): its top-level names are
+; its own, not shared with the page's other scripts. Recorded once per file.
+(import_statement "import" @name) @ref.module
 (export_statement "export" @name) @ref.module
 (member_expression object: (identifier) @name
   (#eq? @name "exports")) @ref.module

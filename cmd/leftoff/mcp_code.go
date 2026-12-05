@@ -68,17 +68,14 @@ func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
 	}
 	if prefs, err := settings.LoadWithServer(c.m.dir); err != nil || prefs.IsIgnored(c.m.root) {
 		if err == nil { // made private: a code map read earlier goes
-			if db, err := codemap.Open(ctx, c.m.dir); err == nil {
-				db.DropProject(ctx, c.m.project)
-				db.Close()
-			}
+			codemap.Forget(ctx, c.m.dir, c.m.project)
 		}
 		return "This folder is private: leftoff reads nothing here.", nil // or its settings are unreadable: the same caution
 	}
 	building := c.refresh(ctx)
 	db, err := codemap.Open(ctx, c.m.dir)
 	if errors.Is(err, codemap.ErrNewer) {
-		return "leftoff was updated after this AI session started, and this session still runs the older version. Start a new session to use the code map; until then, read the files.", nil
+		return "The code map was written by a newer leftoff than this AI session runs (leftoff was updated after the session started, or an older leftoff was installed again). Start a new session, or update leftoff; until then, read the files.", nil
 	}
 	if err != nil {
 		return "", err
