@@ -368,3 +368,32 @@ site/page.js:1 in  (unclear)`)
 	same(t, "another script's of the same name; not a module's own", callers(t, db, key, one(t, db, key, "draw", "site/util.js")), `site/board.js:5 in other (unclear)`)
 	same(t, "a module with only a side-effect import", callers(t, db, key, one(t, db, key, "go", "site/side.js")), ``)
 }
+
+// A definition exported under another name is reached by that name:
+// export { _enum as enum } through export *, a named import, CommonJS's
+// exports.b = c and module.exports = { b: c } (through the require's name or
+// a destructured require). In its own file that name means nothing.
+func TestJSRenamedExports(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"z/schemas.ts": "function _enum() {}\nexport { _enum as enum };\n",
+		"z/index.ts":   "export * from './schemas';\n",
+		"z/use.ts":     "import * as z from './index';\nfunction go() { z.enum(); }\n",
+		"m.ts":         "function c() {}\nexport { c as b };\n",
+		"use-m.ts":     "import { b } from './m';\nb();\n",
+		"lib.js":       "function c() {}\nfunction b() {}\nmodule.exports = { b: c };\nb();\n",
+		"use-lib.js":   "const lib = require('./lib');\nlib.b();\nconst { b } = require('./lib');\nb();\n",
+		"lib2.js":      "function c() {}\nexports.b = c;\n",
+		"use-lib2.js":  "const lib2 = require('./lib2');\nlib2.b();\n",
+		"both.ts":      "function c() {}\nfunction d() {}\nexport { c as b };\nexport default d;\n",
+		"use-both.ts":  "import X from './both';\nfunction go() { X(); }\n",
+	})
+	same(t, "through export *", callers(t, db, key, one(t, db, key, "_enum", "z/schemas.ts")), `z/use.ts:2 in go (worked out)`)
+	same(t, "calls", calls(t, db, key, one(t, db, key, "go", "z/use.ts")), `_enum z/schemas.ts (worked out)`)
+	same(t, "a named import", callers(t, db, key, one(t, db, key, "c", "m.ts")), `use-m.ts:2 in  (worked out)`)
+	same(t, "module.exports = { b: c }", callers(t, db, key, one(t, db, key, "c", "lib.js")), `use-lib.js:2 in  (worked out)
+use-lib.js:4 in  (worked out)`)
+	same(t, "its own b, called in its file", callers(t, db, key, one(t, db, key, "b", "lib.js")), `lib.js:4 in  (written)`)
+	same(t, "exports.b = c", callers(t, db, key, one(t, db, key, "c", "lib2.js")), `use-lib2.js:2 in  (worked out)`)
+	same(t, "a renamed export isn't the default", callers(t, db, key, one(t, db, key, "c", "both.ts")), ``)
+	same(t, "the default", calls(t, db, key, one(t, db, key, "go", "use-both.ts")), `d both.ts (worked out)`)
+}

@@ -259,7 +259,12 @@ func (d *DB) callers(ctx context.Context, key string, s Sym, limit int, rv *reso
 		// or the module kept in a name: const express = require('./lib/express'); express()
 		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs i ON i.file_id = r.file_id AND i.kind = 'import' AND (i.name = 'default' OR i.qualifier = '') AND i.alias = r.name
 			WHERE r.name <> ?1 AND r.qualifier = '' AND p.key = ?2 AND r.kind IN (`+kinds+`)
-			AND EXISTS (SELECT 1 FROM refs e WHERE e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1)`, s.Name, key, s.FileID)); err != nil {
+			AND EXISTS (SELECT 1 FROM refs e WHERE e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1 AND e.alias = '')`, s.Name, key, s.FileID)); err != nil {
+			return nil, 0, err
+		}
+		// s exported under other names (export { _enum as enum }; z.enum()): uses by those
+		if err := scan(d.db.QueryContext(ctx, cols+` JOIN refs e ON e.file_id = ?3 AND e.kind = 'export' AND e.name = ?1 AND e.alias <> ''
+			WHERE r.name = e.alias AND p.key = ?2 AND r.kind IN (`+kinds+`)`, s.Name, key, s.FileID)); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -373,6 +378,9 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 		if !ok {
 			if targets, err = d.byName(ctx, key, lookup); err != nil {
 				return nil, nil, nil, err
+			}
+			if isJS(r.lang) {
+				targets = append(targets, rv.jsExportedUnder(lookup)...) // export { _enum as enum }; z.enum()
 			}
 			byName[lookup] = targets
 		}

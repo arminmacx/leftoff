@@ -142,8 +142,23 @@ func (rv *resolver) jsReachable(mod, name string) *jsReached {
 	for depth := 0; len(level) > 0; depth++ {
 		var next []step
 		for _, at := range level {
-			r.at[jsStep(at.mod, at.name)] = true
-			if depth >= typeDepth || at.name == "" {
+			renamed := false // export { c as name }: c, here or imported here, not a definition here named so
+			for _, f := range rv.jsFiles(at.mod) {
+				for _, e := range rv.jsRenamed(f.id) {
+					if e.alias != at.name || at.name == "" {
+						continue
+					}
+					renamed = true
+					if st := (step{at.mod, e.name}); depth < typeDepth && !seen[st] {
+						seen[st] = true
+						next = append(next, st)
+					}
+				}
+			}
+			if !renamed {
+				r.at[jsStep(at.mod, at.name)] = true
+			}
+			if depth >= typeDepth || at.name == "" || renamed {
 				continue
 			}
 			for _, f := range rv.jsFiles(at.mod) {
@@ -236,6 +251,9 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 		return "" // only a type: a call reaches the function or class of that name
 	}
 	sameFile := r.fileID == s.FileID
+	if sameFile && r.name != s.Name {
+		return "" // a name s is exported as means nothing in its own file
+	}
 	top := s.Qname == s.Name // a module's own definition, not one inside another
 	method := isMethodKind(s.Kind)
 	reached := func(how int) string {
@@ -291,10 +309,7 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 				}
 				return reached(rv.jsReach(spec, "default", r.path, s))
 			}
-			if im.name != s.Name {
-				return ""
-			}
-			return reached(rv.jsReach(im.qual, im.name, r.path, s)) // import { f } from './m'; f()
+			return reached(rv.jsReach(im.qual, im.name, r.path, s)) // import { f } from './m'; f(), also f exported as another's name
 		}
 		if !sameFile && !method && len(imps) == 0 && !rv.jsIsModule(s.FileID) && !rv.jsDefinedAt(r, in) {
 			return Unclear // a page script's top-level names are global (a module's are its own)
@@ -378,7 +393,7 @@ func (rv *resolver) jsDefaults(fileID int64) []string {
 		return names
 	}
 	var names []string
-	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT name FROM refs WHERE file_id = ? AND kind = 'export'`, fileID)
+	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT name FROM refs WHERE file_id = ? AND kind = 'export' AND alias = ''`, fileID)
 	if err != nil {
 		rv.err = err
 		return nil
@@ -407,6 +422,76 @@ func (rv *resolver) jsHasDefault(mod string) bool {
 		}
 	}
 	return false
+}
+
+// jsRenamed are file fileID's definitions exported under another name
+// (export refs with alias) (remembered).
+func (rv *resolver) jsRenamed(fileID int64) []ref {
+	if r, ok := rv.jsAliases[fileID]; ok {
+		return r
+	}
+	var out []ref
+	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT name, alias FROM refs WHERE file_id = ? AND kind = 'export' AND alias <> ''`, fileID)
+	if err != nil {
+		rv.err = err
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r := ref{fileID: fileID, kind: "export"}
+		if err := rows.Scan(&r.name, &r.alias); err != nil {
+			rv.err = err
+			return nil
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		rv.err = err
+	}
+	rv.jsAliases[fileID] = out
+	return out
+}
+
+// jsExportedUnder are the project's top-level definitions exported under
+// name though named otherwise (export { _enum as enum }) (remembered).
+func (rv *resolver) jsExportedUnder(name string) []Sym {
+	if s, ok := rv.jsExportedAs[name]; ok {
+		return s
+	}
+	var out []Sym
+	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT DISTINCT e.file_id, e.name FROM refs e JOIN files f ON f.id = e.file_id JOIN projects p ON p.id = f.project_id
+		WHERE p.key = ? AND e.kind = 'export' AND e.alias = ?`, rv.key, name)
+	if err != nil {
+		rv.err = err
+		return nil
+	}
+	type local struct {
+		fileID int64
+		name   string
+	}
+	var found []local
+	for rows.Next() {
+		var l local
+		if err := rows.Scan(&l.fileID, &l.name); err != nil {
+			rows.Close()
+			rv.err = err
+			return nil
+		}
+		found = append(found, l)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		rv.err = err
+	}
+	for _, l := range found {
+		for _, s := range rv.symsOf(l.fileID) {
+			if s.Name == l.name && s.Qname == s.Name {
+				out = append(out, s)
+			}
+		}
+	}
+	rv.jsExportedAs[name] = out
+	return out
 }
 
 // jsIsDefault: s is its file's default export.

@@ -55,11 +55,13 @@ type resolver struct {
 	fileSyms     map[int64][]Sym       // symsOf
 	fileInherits map[int64][]ref       // inheritsIn
 	jsModules    map[int64]bool        // jsIsModule
+	jsAliases    map[int64][]ref       // jsRenamed
+	jsExportedAs map[string][]Sym      // jsExportedUnder
 	err          error
 }
 
 func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
-	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}, fileSyms: map[int64][]Sym{}, jsReachMemo: map[string]*jsReached{}, fileInherits: map[int64][]ref{}, jsModules: map[int64]bool{}}
+	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}, fileSyms: map[int64][]Sym{}, jsReachMemo: map[string]*jsReached{}, fileInherits: map[int64][]ref{}, jsModules: map[int64]bool{}, jsAliases: map[int64][]ref{}, jsExportedAs: map[string][]Sym{}}
 }
 
 // certainty is certainty() with types: a call through a value whose type

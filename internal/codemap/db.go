@@ -132,8 +132,9 @@ ALTER TABLE projects ADD COLUMN js_packages TEXT NOT NULL DEFAULT '';
 // comes back, until they change.
 var contentSteps = []struct{ name, sql string }{
 	// JavaScript files read before modules were marked (refs of kind
-	// module) are read again (their definitions are the same, so no change
-	// is recorded).
+	// module) and renamed exports recorded (export refs with an alias) are
+	// read again (their definitions are the same, so no change is
+	// recorded).
 	{"js-modules", `UPDATE files SET hash = '', mtime_ns = 0 WHERE lang IN ('javascript', 'typescript', 'tsx')`},
 }
 

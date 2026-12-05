@@ -49,7 +49,7 @@ type Symbol struct {
 
 // Ref is one use of a name, or (kind field) a struct's or class's field.
 type Ref struct {
-	Kind      string // call, import, inherit, field; export (a default export), module (once: the file is a JavaScript module)
+	Kind      string // call, import, inherit, field; export (the default export, or with Alias a definition exported under another name), module (once: the file is a JavaScript module)
 	Name      string // what is used: Println, "os/exec", Base; a field's name
 	Qualifier string // what it is reached through: fmt in fmt.Println; the module of a from-import; a field's owner (qualified name)
 	Alias     string // an import's local name
@@ -273,6 +273,12 @@ func File(path string, src []byte) (*Result, error) {
 				continue // once per file
 			}
 			module, name = true, "module"
+		}
+		if kind == "export" && alias == "default" {
+			alias = "" // export { f as default }: the default export
+		}
+		if kind == "export" && alias == name {
+			continue // exports.f = f: exported under its own name, nothing to record
 		}
 		if kind == "import" {
 			name = strings.Trim(name, "\"'`")

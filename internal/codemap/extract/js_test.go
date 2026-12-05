@@ -206,6 +206,20 @@ func TestDefaultExport(t *testing.T) {
 		}
 		check(t, src, refs(r), want)
 	}
+	// JavaScript's grammar keeps "default" as a keyword in these.
+	for src, want := range map[string]string{
+		"function f() {}\nexport { f as default };\n":    "export |f| 2 from=-",
+		"function f() {}\nexport { g, f as default };\n": "export |f| 2 from=-",
+		"export { default } from './f';\n":               "import ./f|default| 1 from=-",
+		"export { default as y } from './f';\n":          "import ./f|default|y 1 from=-",
+		"import { default as z } from './f';\n":          "import ./f|default|z 1 from=-",
+	} {
+		r, err := File("m.js", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, "m.js "+src, refs(r), want)
+	}
 }
 
 // Only a JavaScript function value cuts a name's signature short.
@@ -242,5 +256,23 @@ func TestModule(t *testing.T) {
 		if n != want {
 			t.Errorf("%q: %d module refs, want %d", src, n, want)
 		}
+	}
+}
+
+// A definition exported under another name: the export ref has the name it
+// goes by as Alias; one exported under its own name records nothing; the
+// default export has none.
+func TestRenamedExports(t *testing.T) {
+	for src, want := range map[string]string{
+		"function _enum() {}\nexport { _enum as enum, _enum as default };\n": "export |_enum|enum 2 from=-\nexport |_enum| 2 from=-",
+		"function c() {}\nexports.b = c;\nexports.c = c;\n":                  "export |c|b 2 from=-",
+		"function c() {}\nmodule.exports.b = c;\n":                           "export |c|b 2 from=-",
+		"function c() {}\nfunction a() {}\nmodule.exports = { b: c, a };\n":  "export |c|b 3 from=-",
+	} {
+		r, err := File("m.js", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, src, refs(r), want)
 	}
 }

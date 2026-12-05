@@ -107,6 +107,14 @@
   (export_clause (export_specifier name: (identifier) @name alias: (identifier) @alias))
   source: (string (string_fragment) @qualifier)) @ref.import
 (export_statement "*" @name source: (string (string_fragment) @qualifier)) @ref.import
+; JavaScript's grammar keeps "default" as a keyword here: export { default }
+; from, export { default as y } from, import { default as z } from.
+(export_statement (export_clause (export_specifier "default" @name !alias))
+  source: (string (string_fragment) @qualifier)) @ref.import
+(export_statement (export_clause (export_specifier "default" @name alias: (identifier) @alias))
+  source: (string (string_fragment) @qualifier)) @ref.import
+(import_statement (import_clause (named_imports (import_specifier "default" @name alias: (identifier) @alias)))
+  source: (string (string_fragment) @qualifier)) @ref.import
 ; export * as ns from './x': the module, under the name ns.
 (export_statement (namespace_export (identifier) @alias) source: (string (string_fragment) @name)) @ref.import
 
@@ -118,10 +126,30 @@
   (class_declaration name: (_) @name)
 ]) @ref.export
 (export_statement "default" value: (identifier) @name) @ref.export
+; A definition exported under another name (@alias): export { c as b }
+; (as default: the default export, no alias), CommonJS's exports.b = c,
+; module.exports.b = c, module.exports = { b: c }.
 (export_statement
-  (export_clause (export_specifier name: (identifier) @name alias: (identifier) @_as))
-  !source
-  (#eq? @_as "default")) @ref.export
+  (export_clause (export_specifier name: (identifier) @name alias: (identifier) @alias))
+  !source) @ref.export
+; JavaScript's grammar keeps "as default" as a keyword, not an alias.
+(export_statement
+  (export_clause (export_specifier name: (identifier) @name "default"))
+  !source) @ref.export
+(expression_statement (assignment_expression
+  left: (member_expression object: (identifier) @_exports property: (property_identifier) @alias)
+  right: (identifier) @name)
+  (#eq? @_exports "exports")) @ref.export
+(expression_statement (assignment_expression
+  left: (member_expression
+    object: (member_expression object: (identifier) @_module property: (property_identifier) @_exports)
+    property: (property_identifier) @alias)
+  right: (identifier) @name)
+  (#eq? @_module "module") (#eq? @_exports "exports")) @ref.export
+(assignment_expression
+  left: (member_expression object: (identifier) @_module property: (property_identifier) @_exports)
+  right: (object (pair key: (property_identifier) @alias value: (identifier) @name))
+  (#eq? @_module "module") (#eq? @_exports "exports")) @ref.export
 
 ; CommonJS's default: what module.exports is set to, also through a chain
 ; (exports = module.exports = f, module.exports = exports = f). A function
