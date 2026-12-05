@@ -22,6 +22,9 @@ type JSPackage struct {
 	// as package.json's exports writes it ("." the package itself, "./hooks",
 	// "./*"), most likely first; relative to the project root.
 	Entries map[string][]string `json:"entries"`
+	// Scope is set on a config's path map (tsconfig.json's paths, see
+	// jsconfig.go): the folder whose files it serves. A package has none.
+	Scope string `json:"scope,omitempty"`
 }
 
 // jsBuildDirs are folders a package's build writes to: they aren't in the
@@ -158,6 +161,39 @@ func (rv *resolver) jsPackage(spec string) (JSPackage, string, bool) {
 	sub, found := "", false
 	for _, p := range rv.jsPackages() {
 		rest, ok := strings.CutPrefix(spec, p.Name)
+		if p.Scope != "" || !ok || rest != "" && !strings.HasPrefix(rest, "/") || found && len(p.Name) <= len(best.Name) {
+			continue
+		}
+		best, sub, found = p, strings.TrimPrefix(rest, "/"), true
+	}
+	return best, sub, found
+}
+
+// jsMapped is the path map entry of the nearest config of file from (its
+// folder's tsconfig.json or jsconfig.json, or one above) that names an
+// import (spec), and the rest after the name; false if none does.
+func (rv *resolver) jsMapped(spec, from string) (JSPackage, string, bool) {
+	dir := path.Dir(from)
+	nearest, depth := "", -1 // the config folder around from with the most parts
+	for _, p := range rv.jsPackages() {
+		if p.Scope == "" || p.Scope != "." && dir != p.Scope && !strings.HasPrefix(dir, p.Scope+"/") {
+			continue
+		}
+		d := 0
+		if p.Scope != "." {
+			d = strings.Count(p.Scope, "/") + 1
+		}
+		if d > depth {
+			nearest, depth = p.Scope, d
+		}
+	}
+	var best JSPackage
+	sub, found := "", false
+	for _, p := range rv.jsPackages() {
+		if depth < 0 || p.Scope != nearest || p.Name == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(spec, p.Name)
 		if !ok || rest != "" && !strings.HasPrefix(rest, "/") || found && len(p.Name) <= len(best.Name) {
 			continue
 		}
@@ -171,7 +207,7 @@ func (rv *resolver) jsPackage(spec string) (JSPackage, string, bool) {
 func (rv *resolver) jsPackageOf(mod string) string {
 	in := ""
 	for _, p := range rv.jsPackages() {
-		if (p.Dir == "." || mod == p.Dir || strings.HasPrefix(mod, p.Dir+"/")) && (in == "" || in == "." || len(p.Dir) > len(in)) {
+		if p.Scope == "" && (p.Dir == "." || mod == p.Dir || strings.HasPrefix(mod, p.Dir+"/")) && (in == "" || in == "." || len(p.Dir) > len(in)) {
 			in = p.Dir
 		}
 	}
@@ -186,7 +222,7 @@ func (rv *resolver) jsResolve(spec, from string) (string, bool) {
 	if mod, relative := jsSpec(spec, from); relative {
 		if len(rv.jsFiles(mod)) == 0 {
 			for _, p := range rv.jsPackages() {
-				if p.Dir == mod {
+				if p.Scope == "" && p.Dir == mod {
 					if m, ok := rv.jsEntry(p, ""); ok {
 						return m, true
 					}
@@ -194,6 +230,13 @@ func (rv *resolver) jsResolve(spec, from string) (string, bool) {
 			}
 		}
 		return mod, true
+	}
+	// The nearest config's path map first; a name it maps to no file the
+	// code map has goes on to the packages, as TypeScript does.
+	if p, sub, ok := rv.jsMapped(spec, from); ok {
+		if m, ok := rv.jsEntry(p, sub); ok {
+			return m, true
+		}
 	}
 	p, sub, ok := rv.jsPackage(spec)
 	if !ok {
@@ -206,7 +249,9 @@ func (rv *resolver) jsResolve(spec, from string) (string, bool) {
 // itself) that the code map has; false if none.
 func (rv *resolver) jsEntry(p JSPackage, sub string) (string, bool) {
 	var targets []string
-	if sub == "" {
+	if sub == "" && p.Scope != "" {
+		targets = p.Entries["."] // a path map names its files
+	} else if sub == "" {
 		targets = slices.Concat(p.Entries["."], []string{path.Join(p.Dir, "src/index"), path.Join(p.Dir, "index")})
 	} else if t, ok := p.Entries["./"+sub]; ok {
 		targets = t
@@ -252,7 +297,7 @@ func (rv *resolver) jsEntry(p JSPackage, sub string) (string, bool) {
 			}
 		}
 	}
-	if sub != "" {
+	if sub != "" && p.Scope == "" {
 		mods = append(mods, path.Join(p.Dir, sub))
 	}
 	for _, m := range mods {

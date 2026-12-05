@@ -408,3 +408,23 @@ use-lib.js:4 in  (worked out)`)
 	same(t, "a renamed export isn't the default", callers(t, db, key, one(t, db, key, "c", "both.ts")), ``)
 	same(t, "the default", calls(t, db, key, one(t, db, key, "go", "use-both.ts")), `d both.ts (worked out)`)
 }
+
+// A tsconfig's paths take an import to the project's file for the files
+// under its folder (a config extending it too); a nearer config without
+// paths leaves its files' mapped imports a maybe, as before.
+func TestJSConfigPaths(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"tsconfig.json":       "{\n  // the app\n  \"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": [\"src/*\"], \"~utils\": [\"src/lib/utils.ts\"],},},\n}\n",
+		"src/ui/button.ts":    "export function button() {}\n",
+		"src/lib/utils.ts":    "export function util() {}\n",
+		"app/page.ts":         "import { button } from '@/ui/button';\nimport { util } from '~utils';\nbutton(); util();\n",
+		"sub/tsconfig.json":   `{"compilerOptions": {"strict": true}}`,
+		"sub/x.ts":            "import { button } from '@/ui/button';\nbutton();\n",
+		"other/tsconfig.json": `{"extends": "../tsconfig.json"}`,
+		"other/y.ts":          "import { button } from '@/ui/button';\nbutton();\n",
+	})
+	same(t, "mapped", callers(t, db, key, one(t, db, key, "button", "src/ui/button.ts")), `app/page.ts:3 in  (worked out)
+other/y.ts:2 in  (worked out)
+sub/x.ts:2 in  (unclear)`)
+	same(t, "an exact name", callers(t, db, key, one(t, db, key, "util", "src/lib/utils.ts")), `app/page.ts:3 in  (worked out)`)
+}

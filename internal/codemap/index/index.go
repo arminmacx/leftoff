@@ -359,7 +359,8 @@ func goModule(root string) string {
 }
 
 // jsPackages are the project's package.json files that name a package
-// (paths: the project's files; dependencies' own aren't among them).
+// (paths: the project's files; dependencies' own aren't among them), and
+// its configs' path maps.
 // Those in private folders (prefs) are left out.
 func jsPackages(root string, paths []string, prefs settings.Settings) []codemap.JSPackage {
 	var out []codemap.JSPackage
@@ -382,7 +383,35 @@ func jsPackages(root string, paths []string, prefs settings.Settings) []codemap.
 			out = append(out, pkg)
 		}
 	}
+	// Path maps of tsconfig.json / jsconfig.json files (those in test
+	// folders too: they serve the tests), with the configs they extend.
+	read := func(rel string) ([]byte, bool) {
+		f := filepath.Join(root, filepath.FromSlash(rel))
+		if prefs.IsIgnored(filepath.Dir(f)) {
+			return nil, false
+		}
+		if info, err := os.Stat(f); err != nil || info.Size() > MaxFileBytes {
+			return nil, false
+		}
+		data, err := os.ReadFile(f)
+		return data, err == nil
+	}
+	for _, p := range paths {
+		if codemap.IsJSConfig(p) && !inDirs(p, notPackageDirs) {
+			out = append(out, codemap.ParseConfig(p, read)...)
+		}
+	}
 	return out
+}
+
+// inDirs: path p is in a folder named one of dirs.
+func inDirs(p string, dirs map[string]bool) bool {
+	for _, dir := range strings.Split(path.Dir(p), "/") {
+		if dirs[dir] {
+			return true
+		}
+	}
+	return false
 }
 
 // notPackageDirs hold package.json files that aren't the project's
