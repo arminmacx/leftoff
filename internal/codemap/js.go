@@ -296,8 +296,8 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 			}
 			return reached(rv.jsReach(im.qual, im.name, r.path, s)) // import { f } from './m'; f()
 		}
-		if !sameFile && !method && len(imps) == 0 {
-			return Unclear // a script without imports shares the page's names with other scripts
+		if !sameFile && !method && len(imps) == 0 && !rv.jsIsModule(r.fileID) && !rv.jsIsModule(s.FileID) && !rv.jsDefinedAt(r, in) {
+			return Unclear // page scripts (not modules) share their top-level names
 		}
 		return ""
 	}
@@ -337,6 +337,37 @@ func (rv *resolver) jsCertainty(s Sym, r ref, imps []ref, in *Sym) string {
 		return Unclear // through a value of unknown type
 	}
 	return ""
+}
+
+// jsIsModule: file fileID is a module (it imports or exports), so its
+// top-level names are its own (remembered).
+func (rv *resolver) jsIsModule(fileID int64) bool {
+	if m, ok := rv.jsModules[fileID]; ok {
+		return m
+	}
+	var m bool
+	err := rv.d.db.QueryRowContext(rv.ctx, `SELECT EXISTS (SELECT 1 FROM refs WHERE file_id = ? AND kind IN ('module', 'import', 'export'))`, fileID).Scan(&m)
+	if err != nil {
+		rv.err = err
+	}
+	rv.jsModules[fileID] = m
+	return m
+}
+
+// jsDefinedAt: a definition named like call r's name is in its file where
+// the call sees it (at the top, or in a function around the call), so the
+// call reaches no other file's.
+func (rv *resolver) jsDefinedAt(r ref, in *Sym) bool {
+	for _, d := range rv.symsOf(r.fileID) {
+		if d.Name != r.name || isMethodKind(d.Kind) {
+			continue
+		}
+		outer := strings.TrimSuffix(d.Qname, "."+d.Name)
+		if d.Qname == d.Name || in != nil && (in.Qname == outer || strings.HasPrefix(in.Qname, outer+".")) {
+			return true
+		}
+	}
+	return false
 }
 
 // jsDefaults are the names file fileID exports as its default (remembered).

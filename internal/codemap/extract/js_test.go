@@ -216,3 +216,30 @@ func TestPythonLambdaSignature(t *testing.T) {
 	}
 	check(t, "symbols", symbols(r), "var handler 1-1 parent=- exported=true | handler = lambda req: req.json() |")
 }
+
+// A module (export, CommonJS's exports) is marked once; a page script
+// (no export) isn't.
+func TestModule(t *testing.T) {
+	for src, want := range map[string]int{
+		"export function a() {}\nexport function b() {}\n": 1,
+		"export default 1;\n":                              1,
+		"exports.f = function () {};\n":                    1,
+		"module.exports = f;\nfunction f() {}\n":           1,
+		"function f() {}\nf();\nimport('./x.js');\n":       0,
+		"const exportsCount = 1;\n":                        0,
+	} {
+		r, err := File("m.js", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, x := range r.Refs {
+			if x.Kind == "module" {
+				n++
+			}
+		}
+		if n != want {
+			t.Errorf("%q: %d module refs, want %d", src, n, want)
+		}
+	}
+}

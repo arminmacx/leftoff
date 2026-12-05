@@ -23,6 +23,9 @@ func symbols(r *Result) string {
 func refs(r *Result) string {
 	var b strings.Builder
 	for _, x := range r.Refs {
+		if x.Kind == "module" {
+			continue // TestModule
+		}
 		from := "-"
 		if x.From >= 0 {
 			from = r.Symbols[x.From].Qname

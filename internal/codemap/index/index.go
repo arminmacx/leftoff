@@ -76,7 +76,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		// Made private after it was read: its code map goes too. One never
 		// read gets no code map file.
 		if _, err := os.Stat(filepath.Join(opts.DataDir, codemap.FileName)); err == nil {
-			if db, err := codemap.Open(ctx, opts.DataDir); err == nil {
+			if db, err := codemap.OpenToWrite(ctx, opts.DataDir); err == nil {
 				err = db.DropProject(ctx, store.NormalizeProject(root))
 				db.Close()
 				if err != nil {
@@ -86,7 +86,7 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		}
 		return st, ErrPrivate
 	}
-	db, err := codemap.Open(ctx, opts.DataDir)
+	db, err := codemap.OpenToWrite(ctx, opts.DataDir)
 	if err != nil {
 		return st, err
 	}

@@ -76,8 +76,7 @@ web/app.test.ts:2 in  (worked out)
 web/app.tsx:6 in App (worked out)
 web/app.tsx:6 in App (worked out)
 web/app.tsx:6 in App (unclear)`)
-	check("callers of twice", callers(t, db, key, one(t, db, key, "twice", "web/lib/more.ts")), `web/app.tsx:6 in App (worked out)
-web/script.js:1 in  (unclear)`)
+	check("callers of twice (a module's: no page script's)", callers(t, db, key, one(t, db, key, "twice", "web/lib/more.ts")), `web/app.tsx:6 in App (worked out)`)
 	check("callers of Calc.step", callers(t, db, key, one(t, db, key, "Calc.step", "web/lib/math.ts")), `web/lib/math.ts:4 in Calc.run (worked out)`)
 	check("callers of Button", callers(t, db, key, one(t, db, key, "Button", "web/Button.jsx")), `web/app.tsx:7 in App (worked out)
 web/page.jsx:2 in Page (worked out)`)
@@ -342,4 +341,19 @@ func TestTopCalledDefaultsAndOwn(t *testing.T) {
 	if err != nil || len(top) != 1 || top[0].Qname != "Button" || top[0].Sure != 7 {
 		t.Fatalf("most called: %+v %v", top, err)
 	}
+}
+
+// Page scripts (no import or export) share their top-level names: a call
+// to another script's function is a maybe. A module's names are its own,
+// and a definition the call sees in its own file hides every other file's.
+func TestJSPageScripts(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"site/util.js":  "function fmt() {}\nfunction stat() {}\n",
+		"site/page.js":  "fmt();\n",
+		"site/mod.js":   "export function run() { fmt(); stat(); }\nfunction later() { stat(); }\n",
+		"site/board.js": "function mount() {\n  function stat() {}\n  function card() { stat(); }\n}\nfunction other() { fmt(); }\nfunction fmt() {}\n",
+	})
+	same(t, "a page script's", callers(t, db, key, one(t, db, key, "fmt", "site/util.js")), `site/page.js:1 in  (unclear)`)
+	same(t, "seen in its own file", callers(t, db, key, one(t, db, key, "stat", "site/util.js")), ``)
+	same(t, "the one it sees", callers(t, db, key, one(t, db, key, "mount.stat", "site/board.js")), `site/board.js:3 in mount.card (written)`)
 }

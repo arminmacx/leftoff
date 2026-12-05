@@ -77,6 +77,9 @@ func (c *codeTool) answer(ctx context.Context, in codeIn) (string, error) {
 	}
 	building := c.refresh(ctx)
 	db, err := codemap.Open(ctx, c.m.dir)
+	if errors.Is(err, codemap.ErrNewer) {
+		return "leftoff was updated after this AI session started, and this session still runs the older version. Start a new session to use the code map; until then, read the files.", nil
+	}
 	if err != nil {
 		return "", err
 	}

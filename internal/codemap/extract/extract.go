@@ -49,7 +49,7 @@ type Symbol struct {
 
 // Ref is one use of a name, or (kind field) a struct's or class's field.
 type Ref struct {
-	Kind      string // call, import, inherit, field
+	Kind      string // call, import, inherit, field; export (a default export), module (once: the file is a JavaScript module)
 	Name      string // what is used: Println, "os/exec", Base; a field's name
 	Qualifier string // what it is reached through: fmt in fmt.Println; the module of a from-import; a field's owner (qualified name)
 	Alias     string // an import's local name
@@ -222,6 +222,7 @@ func File(path string, src []byte) (*Result, error) {
 		node *gts.Node
 		ref  Ref
 	}
+	module := false // a module ref recorded
 	for _, m := range l.query.Execute(tree) {
 		var kind, name, qual, alias, recv, doc string
 		var nameAt uint32
@@ -266,6 +267,12 @@ func File(path string, src []byte) (*Result, error) {
 			}
 			defs[key] = &def{node: node, kind: kind, name: name, nameAt: nameAt, recv: recv, doc: doc}
 			continue
+		}
+		if kind == "module" {
+			if module {
+				continue // once per file
+			}
+			module, name = true, "module"
 		}
 		if kind == "import" {
 			name = strings.Trim(name, "\"'`")

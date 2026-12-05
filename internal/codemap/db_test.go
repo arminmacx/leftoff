@@ -3,6 +3,8 @@ package codemap
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -125,4 +127,78 @@ func TestUpgradeAddsPackages(t *testing.T) {
 	if err := d.Finish(ctx, id, "", "", []JSPackage{{Name: "lib", Dir: "."}}, []string{"javascript"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// JavaScript files read before modules were marked are read again; others
+// aren't.
+func TestUpgradeRereadsJS(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v := 0; v < 5; v++ {
+		if _, err := old.Exec(migrations[v]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Exec(`INSERT INTO projects (id, key, root) VALUES (1, '/p', '/p')`)
+	old.Exec(`INSERT INTO files (project_id, path, lang, size, mtime_ns, hash, indexed_at) VALUES (1, 'a.js', 'javascript', 1, 5, 'h', 1), (1, 'b.go', 'go', 1, 5, 'h', 1)`)
+	old.Exec(`PRAGMA user_version = 5`)
+	old.Close()
+	d, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	files, err := d.Files(ctx, 1)
+	if err != nil || files["a.js"].Hash != "" || files["b.go"].Hash != "h" {
+		t.Fatalf("%+v %v", files, err)
+	}
+	// Once: a file read again since keeps its state.
+	d.db.Exec(`UPDATE files SET hash = 'h2' WHERE path = 'a.js'`)
+	d.Close()
+	if d, err = Open(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if files, err = d.Files(ctx, 1); err != nil || files["a.js"].Hash != "h2" {
+		t.Fatalf("step done twice: %+v %v", files, err)
+	}
+	var v int
+	d.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != len(migrations) {
+		t.Fatalf("schema version %d", v)
+	}
+}
+
+// A code map from a newer leftoff is left as it is when read (an AI
+// session started before an update), and started over by the indexer (an
+// older leftoff installed again).
+func TestOpenNewer(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	newer, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer.Exec(`CREATE TABLE kept (x)`)
+	newer.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations)+1))
+	newer.Close()
+	if _, err := Open(ctx, dir); !errors.Is(err, ErrNewer) {
+		t.Fatalf("read: %v", err)
+	}
+	check, _ := sql.Open("sqlite", filepath.Join(dir, FileName))
+	var n int
+	err = check.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'kept'`).Scan(&n)
+	check.Close()
+	if err != nil || n != 1 {
+		t.Fatalf("the newer code map was changed: %d %v", n, err)
+	}
+	d, err := OpenToWrite(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
 }
