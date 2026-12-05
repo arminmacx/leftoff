@@ -2,6 +2,7 @@ package codemap_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,6 +190,9 @@ func TestParsePackage(t *testing.T) {
 	if _, ok := codemap.ParsePackage(".", []byte(`{"private": true}`)); ok {
 		t.Fatal("a package.json without a name is no package")
 	}
+	if p, ok := codemap.ParsePackage(".", []byte("\xEF\xBB\xBF{\"name\": \"bom\"}")); !ok || p.Name != "bom" {
+		t.Fatal("a package.json saved with a byte order mark is read")
+	}
 }
 
 // CommonJS: what module.exports is set to is the module's default, called
@@ -300,10 +304,11 @@ func TestJSPackageFolders(t *testing.T) {
 func TestJSPrivatePackage(t *testing.T) {
 	data, root := t.TempDir(), t.TempDir()
 	for name, body := range map[string]string{
-		"shared/ui/package.json": `{"name": "ui"}`,
-		"shared/ui/index.js":     "export function button() {}\n",
-		"src/ui/button.ts":       "export function button() {}\n",
-		"app.ts":                 "import { button } from 'ui';\nbutton();\n",
+		"shared/ui/package.json":  `{"name": "ui"}`,
+		"shared/ui/tsconfig.json": `{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}`,
+		"shared/ui/index.js":      "export function button() {}\n",
+		"src/ui/button.ts":        "export function button() {}\n",
+		"app.ts":                  "import { button } from 'ui';\nbutton();\n",
 	} {
 		p := filepath.Join(root, filepath.FromSlash(name))
 		os.MkdirAll(filepath.Dir(p), 0o755)
@@ -324,6 +329,15 @@ func TestJSPrivatePackage(t *testing.T) {
 	defer db.Close()
 	key := store.NormalizeProject(root)
 	same(t, "a folder of the package's name", callers(t, db, key, one(t, db, key, "button", "src/ui/button.ts")), `app.ts:2 in  (unclear)`)
+	raw, err := sql.Open("sqlite", filepath.Join(data, codemap.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	var pkgs string
+	if err := raw.QueryRow(`SELECT js_packages FROM projects WHERE key = ?`, key).Scan(&pkgs); err != nil || strings.Contains(pkgs, "shared") {
+		t.Fatalf("a private folder in the code map: %q %v", pkgs, err)
+	}
 }
 
 // Most called: a name counted through default imports under another name
@@ -414,17 +428,30 @@ use-lib.js:4 in  (worked out)`)
 // paths leaves its files' mapped imports a maybe, as before.
 func TestJSConfigPaths(t *testing.T) {
 	db, key := mapOf(t, map[string]string{
-		"tsconfig.json":       "{\n  // the app\n  \"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": [\"src/*\"], \"~utils\": [\"src/lib/utils.ts\"],},},\n}\n",
-		"src/ui/button.ts":    "export function button() {}\n",
-		"src/lib/utils.ts":    "export function util() {}\n",
-		"app/page.ts":         "import { button } from '@/ui/button';\nimport { util } from '~utils';\nbutton(); util();\n",
-		"sub/tsconfig.json":   `{"compilerOptions": {"strict": true}}`,
-		"sub/x.ts":            "import { button } from '@/ui/button';\nbutton();\n",
-		"other/tsconfig.json": `{"extends": "../tsconfig.json"}`,
-		"other/y.ts":          "import { button } from '@/ui/button';\nbutton();\n",
+		"tsconfig.json":         "{\n  // the app\n  \"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": [\"src/*\"], \"@/ui\": [\"src/ui/index.ts\"], \"@/w/*\": [\"src/widgets/*\"], \"~utils\": [\"src/lib/utils.ts\"],},},\n}\n",
+		"src/widgets/knob.ts":   "export function knob() {}\n",
+		"src/w/knob.ts":         "export function knob() {}\n",
+		"app/knob.ts":           "import { knob } from '@/w/knob';\nknob();\n",
+		"proj/jsconfig.json":    `{"compilerOptions": {"paths": {"@/*": ["./old/*"]}}}`,
+		"proj/tsconfig.json":    `{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}`,
+		"proj/old/ui/button.ts": "export function button() {}\n",
+		"proj/src/ui/button.ts": "export function button() {}\n",
+		"proj/a.ts":             "import { button } from '@/ui/button';\nbutton();\n",
+		"src/ui/button.ts":      "export function button() {}\n",
+		"src/lib/utils.ts":      "export function util() {}\n",
+		"app/page.ts":           "import { button } from '@/ui/button';\nimport { util } from '~utils';\nbutton(); util();\n",
+		"sub/tsconfig.json":     `{"compilerOptions": {"strict": true}}`,
+		"sub/x.ts":              "import { button } from '@/ui/button';\nbutton();\n",
+		"other/tsconfig.json":   `{"extends": "../tsconfig.json"}`,
+		"other/y.ts":            "import { button } from '@/ui/button';\nbutton();\n",
 	})
 	same(t, "mapped", callers(t, db, key, one(t, db, key, "button", "src/ui/button.ts")), `app/page.ts:3 in  (worked out)
 other/y.ts:2 in  (worked out)
 sub/x.ts:2 in  (unclear)`)
 	same(t, "an exact name", callers(t, db, key, one(t, db, key, "util", "src/lib/utils.ts")), `app/page.ts:3 in  (worked out)`)
+	same(t, "the longest name", callers(t, db, key, one(t, db, key, "knob", "src/widgets/knob.ts")), `app/knob.ts:2 in  (worked out)`)
+	same(t, "not a shorter one's", callers(t, db, key, one(t, db, key, "knob", "src/w/knob.ts")), ``)
+	same(t, "tsconfig.json, not jsconfig.json", callers(t, db, key, one(t, db, key, "button", "proj/src/ui/button.ts")), `proj/a.ts:2 in  (worked out)
+sub/x.ts:2 in  (unclear)`)
+	same(t, "so not the jsconfig's", callers(t, db, key, one(t, db, key, "button", "proj/old/ui/button.ts")), `sub/x.ts:2 in  (unclear)`)
 }

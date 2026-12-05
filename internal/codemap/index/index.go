@@ -396,10 +396,20 @@ func jsPackages(root string, paths []string, prefs settings.Settings) []codemap.
 		data, err := os.ReadFile(f)
 		return data, err == nil
 	}
+	tsconfig := map[string]bool{} // folders with a tsconfig.json: it, not a jsconfig.json there, is their config
 	for _, p := range paths {
-		if codemap.IsJSConfig(p) && !inDirs(p, notPackageDirs) {
-			out = append(out, codemap.ParseConfig(p, read)...)
+		if path.Base(p) == "tsconfig.json" {
+			tsconfig[path.Dir(p)] = true
 		}
+	}
+	for _, p := range paths {
+		if !codemap.IsJSConfig(p) || inDirs(p, notPackageDirs) || path.Base(p) != "tsconfig.json" && tsconfig[path.Dir(p)] {
+			continue
+		}
+		if prefs.IsIgnored(filepath.Join(root, filepath.FromSlash(path.Dir(p)))) {
+			continue // a private folder: not even its name is kept
+		}
+		out = append(out, codemap.ParseConfig(p, read)...)
 	}
 	return out
 }

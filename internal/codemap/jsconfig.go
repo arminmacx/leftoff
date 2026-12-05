@@ -1,6 +1,7 @@
 package codemap
 
 import (
+	"bytes"
 	"encoding/json"
 	"path"
 	"slices"
@@ -13,55 +14,85 @@ import (
 // that config's map comes before the project's packages. The maps are kept
 // as JSPackage entries with Scope, the config's folder.
 
-// jsConfigDepth is how many configs a chain of extends is followed through.
-const jsConfigDepth = 8
+// JSConfigDepth is how deep configs are followed through extends and
+// references (a loop stops sooner).
+const JSConfigDepth = 8
 
-// jsConfigNames are the files that are a folder's config.
+// jsConfigNames are the files that are a folder's config; with both in a
+// folder, tsconfig.json is it (as TypeScript has it).
 var jsConfigNames = []string{"tsconfig.json", "jsconfig.json"}
 
 // IsJSConfig: the project file at p is a tsconfig.json or jsconfig.json.
 func IsJSConfig(p string) bool { return slices.Contains(jsConfigNames, path.Base(p)) }
 
+// jsConfigDir is TypeScript's ${configDir}: the folder of the config whose
+// files are served, in a path set by a config it extends.
+const jsConfigDir = "${configDir}"
+
+type jsConfig struct {
+	Extends         any                     `json:"extends"`
+	References      []struct{ Path string } `json:"references"`
+	CompilerOptions struct {
+		BaseURL *string             `json:"baseUrl"`
+		Paths   map[string][]string `json:"paths"`
+	} `json:"compilerOptions"`
+}
+
 // ParseConfig reads the config at p (relative to the project root; read
 // gives a project file's contents, false if it can't), following extends
-// to the project's own files. It gives the config's path maps, one entry
-// per name ("@" for "@/*"), or with none an entry with no name: the files
-// under its folder still have it as their nearest config.
+// to the project's own files, and with no path map of its own the configs
+// it references (a solution config: "files": [] and references to
+// tsconfig.app.json). It gives the path maps, one entry per name (Alias
+// "@" for "@/*"), or with none an entry without one: the files under its
+// folder still have it as their nearest config.
 func ParseConfig(p string, read func(string) ([]byte, bool)) []JSPackage {
 	scope := path.Dir(p)
+	byName := map[string]*JSPackage{}
+	configMaps(p, scope, read, byName, 0, map[string]bool{})
+	if len(byName) == 0 {
+		return []JSPackage{{Scope: scope}}
+	}
+	var out []JSPackage
+	for _, m := range byName {
+		out = append(out, *m)
+	}
+	slices.SortFunc(out, func(a, b JSPackage) int { return strings.Compare(a.Alias, b.Alias) })
+	return out
+}
+
+// configMaps adds config p's path maps to byName (for the files of scope).
+func configMaps(p, scope string, read func(string) ([]byte, bool), byName map[string]*JSPackage, depth int, seen map[string]bool) {
+	chain := configChain(p, read, depth, seen)
+	if len(chain) == 0 {
+		return
+	}
+	// The nearest config setting each wins; a baseUrl or paths is relative
+	// to the config that sets it.
 	var paths map[string][]string
 	pathsDir, base, haveBase := "", "", false
-	seen := map[string]bool{}
-	for cur, depth := p, 0; cur != "" && depth < jsConfigDepth && !seen[cur]; depth++ {
-		seen[cur] = true
-		data, ok := read(cur)
-		if !ok {
-			break
-		}
-		var c struct {
-			Extends         any `json:"extends"`
-			CompilerOptions struct {
-				BaseURL *string             `json:"baseUrl"`
-				Paths   map[string][]string `json:"paths"`
-			} `json:"compilerOptions"`
-		}
-		if json.Unmarshal(jsonc(data), &c) != nil {
-			break
-		}
-		// The nearest config setting each wins; a baseUrl or paths is
-		// relative to the config that sets it.
+	for _, c := range chain {
 		if paths == nil && c.CompilerOptions.Paths != nil {
-			paths, pathsDir = c.CompilerOptions.Paths, path.Dir(cur)
+			paths, pathsDir = c.CompilerOptions.Paths, path.Dir(c.at)
 		}
 		if !haveBase && c.CompilerOptions.BaseURL != nil {
-			base, haveBase = path.Join(path.Dir(cur), *c.CompilerOptions.BaseURL), true
+			base, haveBase = configPath(path.Dir(c.at), scope, *c.CompilerOptions.BaseURL), true
 		}
-		cur = extendsOf(cur, c.Extends)
 	}
 	if !haveBase {
 		base = pathsDir // paths without a baseUrl: relative to their config
 	}
-	byName := map[string]*JSPackage{}
+	if paths == nil {
+		for _, r := range chain[0].References {
+			f := path.Clean(path.Join(path.Dir(p), r.Path))
+			if path.Ext(f) != ".json" {
+				f = path.Join(f, "tsconfig.json") // a folder: its config
+			}
+			if depth+1 < JSConfigDepth && f != ".." && !strings.HasPrefix(f, "../") {
+				configMaps(f, scope, read, byName, depth+1, seen)
+			}
+		}
+		return
+	}
 	for pattern, targets := range paths {
 		name, key := pattern, "."
 		if strings.HasSuffix(pattern, "/*") {
@@ -71,66 +102,104 @@ func ParseConfig(p string, read func(string) ([]byte, bool)) []JSPackage {
 			continue // "*" alone, or a star not after a slash
 		}
 		for _, t := range targets {
-			f := path.Clean(path.Join(base, t))
+			f := configPath(base, scope, t)
 			if path.IsAbs(t) || f == ".." || strings.HasPrefix(f, "../") || key == "./*" && !strings.Contains(f, "*") {
 				continue // outside the project, or a pattern's target without its star
 			}
-			p := byName[name]
-			if p == nil {
-				p = &JSPackage{Name: name, Dir: scope, Scope: scope, Entries: map[string][]string{}}
-				byName[name] = p
+			m := byName[name]
+			if m == nil {
+				m = &JSPackage{Scope: scope, Alias: name, Maps: map[string][]string{}}
+				byName[name] = m
 			}
-			if !slices.Contains(p.Entries[key], f) {
-				p.Entries[key] = append(p.Entries[key], f)
+			if !slices.Contains(m.Maps[key], f) {
+				m.Maps[key] = append(m.Maps[key], f)
 			}
 		}
 	}
-	if len(byName) == 0 {
-		return []JSPackage{{Dir: scope, Scope: scope}}
+}
+
+// configPath is path v of a config in folder dir, for the files of scope
+// (${configDir}).
+func configPath(dir, scope, v string) string {
+	if rest, ok := strings.CutPrefix(v, jsConfigDir); ok {
+		return path.Clean(path.Join(scope, "./"+rest))
 	}
-	var out []JSPackage
-	for _, p := range byName {
-		out = append(out, *p)
+	return path.Clean(path.Join(dir, v))
+}
+
+// parsedConfig is a config read, at its project path.
+type parsedConfig struct {
+	jsConfig
+	at string
+}
+
+// configChain is config p and those it extends, the one that settles what
+// they set first: p, then its extends from last to first, each with what
+// it extends.
+func configChain(p string, read func(string) ([]byte, bool), depth int, seen map[string]bool) []parsedConfig {
+	if depth >= JSConfigDepth || seen[p] {
+		return nil
 	}
-	slices.SortFunc(out, func(a, b JSPackage) int { return strings.Compare(a.Name, b.Name) })
+	seen[p] = true
+	data, ok := read(p)
+	if !ok {
+		return nil
+	}
+	var c jsConfig
+	if json.Unmarshal(jsonc(data), &c) != nil {
+		return nil
+	}
+	out := []parsedConfig{{c, p}}
+	names := extendsNames(c.Extends)
+	for i := len(names) - 1; i >= 0; i-- {
+		if f := extendsFile(p, names[i], read); f != "" {
+			out = append(out, configChain(f, read, depth+1, seen)...)
+		}
+	}
 	return out
 }
 
-// extendsOf is the project file a config at p extends ("" for none, or a
-// package's config): the last one named, which settles what it sets.
-func extendsOf(p string, ext any) string {
-	var names []string
+// extendsNames are the configs extends names, in order.
+func extendsNames(ext any) []string {
 	switch e := ext.(type) {
 	case string:
-		names = []string{e}
+		return []string{e}
 	case []any:
+		var names []string
 		for _, v := range e {
 			if s, ok := v.(string); ok {
 				names = append(names, s)
 			}
 		}
+		return names
 	}
-	for i := len(names) - 1; i >= 0; i-- {
-		n := names[i]
-		if !strings.HasPrefix(n, "./") && !strings.HasPrefix(n, "../") {
-			continue // a package's (@tsconfig/node20): not the project's
-		}
-		f := path.Clean(path.Join(path.Dir(p), n))
-		if path.Ext(f) != ".json" {
-			f += ".json"
-		}
-		if f == ".." || strings.HasPrefix(f, "../") {
-			return ""
-		}
+	return nil
+}
+
+// extendsFile is the project file config p extends by name n: as written,
+// or with .json added; "" for a package's config (@tsconfig/node20) or one
+// outside the project.
+func extendsFile(p, n string, read func(string) ([]byte, bool)) string {
+	if !strings.HasPrefix(n, "./") && !strings.HasPrefix(n, "../") {
+		return ""
+	}
+	f := path.Clean(path.Join(path.Dir(p), n))
+	if f == ".." || strings.HasPrefix(f, "../") {
+		return ""
+	}
+	if _, ok := read(f); ok || path.Ext(f) == ".json" {
 		return f
 	}
-	return ""
+	return f + ".json"
 }
 
 // jsonc makes a config's JSON with comments and trailing commas plain JSON.
 func jsonc(data []byte) []byte {
-	return jsonScan(jsonScan(data, true), false)
+	return jsonScan(jsonScan(bytes.TrimPrefix(data, utf8BOM), true), false)
 }
+
+// utf8BOM starts files some Windows editors save.
+var utf8BOM = []byte("\xEF\xBB\xBF")
 
 // jsonScan copies data outside strings without comments (comments), or
 // without commas before a closing } or ] (!comments).
