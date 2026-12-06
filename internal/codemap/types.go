@@ -198,13 +198,28 @@ func (rv *resolver) step(t Sym, step string, depth int) typeOf {
 		}
 		return typeOf{}
 	}
-	var typ string
-	err := rv.d.db.QueryRowContext(rv.ctx, `SELECT recv FROM refs WHERE file_id = ? AND kind = 'field' AND qualifier = ? AND name = ? LIMIT 1`,
-		t.FileID, t.Qname, step).Scan(&typ)
-	if err != nil {
-		return typeOf{} // no such field recorded (sql.ErrNoRows), or a read error: not known either way
+	typ, ok := rv.fieldOf(t, step)
+	if !ok {
+		return typeOf{} // no such field recorded, or a read error: not known either way
+	}
+	if isJS(t.Lang) {
+		// A class that comes from t may set the field to another type
+		// (this.store = new B() in a subclass): then it isn't known.
+		for _, c := range rv.jsSubclasses(t.Name) {
+			if other, ok := rv.fieldOf(c, step); ok && other != typ {
+				return typeOf{}
+			}
+		}
 	}
 	return rv.resolve(whereOf(t), typ, depth+1)
+}
+
+// fieldOf is the type recorded for type t's field f; false if none is.
+func (rv *resolver) fieldOf(t Sym, f string) (string, bool) {
+	var typ string
+	err := rv.d.db.QueryRowContext(rv.ctx, `SELECT recv FROM refs WHERE file_id = ? AND kind = 'field' AND qualifier = ? AND name = ? LIMIT 1`,
+		t.FileID, t.Qname, f).Scan(&typ)
+	return typ, err == nil
 }
 
 // name finds what a name means in file w: N (the file's package or

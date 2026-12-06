@@ -11,3 +11,11 @@
   (identifier) @name
   (member_expression object: (_) @qualifier property: (property_identifier) @name)
 ]) @ref.inherit
+
+; A class from a mixin, class Q extends M(P), comes from the classes passed
+; (@ref.mixin: not a base whose methods super reaches, which is M's class).
+(class_heritage (call_expression arguments: (arguments [
+  (identifier) @name
+  (member_expression object: (_) @qualifier property: (property_identifier) @name)
+  (call_expression arguments: (arguments (identifier) @name))
+]))) @ref.mixin

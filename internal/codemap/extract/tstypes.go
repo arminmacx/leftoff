@@ -169,6 +169,17 @@ func (t *typer) tsWalk(n *gts.Node, c tsCtx) {
 				t.info.fields = append(t.info.fields, field{n, c.this, t.text(prop), t.tsValue(r, c)})
 			}
 		}
+	case "statement_block", "for_in_statement", "for_statement", "catch_clause", "switch_body":
+		if c.sc == nil { // at the module's top: the names a block binds are its own
+			inner := c
+			inner.sc = (&scope{}).child()
+			t.tsCollect(n, inner, true)
+			t.tsCollect(n, inner, false)
+			for _, k := range t.named(n) {
+				t.tsWalk(k, inner)
+			}
+			return
+		}
 	case "call_expression":
 		if f := t.field(n, "function"); f != nil && t.kind(f) == "member_expression" {
 			if obj := t.field(f, "object"); obj != nil && t.kind(obj) != "super" {
@@ -218,7 +229,7 @@ func (t *typer) tsClass(n *gts.Node, c tsCtx) {
 	}
 	for _, m := range t.named(body) {
 		static := t.tsStatic(m)
-		inner := tsCtx{defs: defs}
+		inner := tsCtx{sc: c.sc, defs: defs} // a class written in a function sees its names
 		if q != "" && !static {
 			inner.this, inner.declared = q, declared
 		}
@@ -244,7 +255,7 @@ func (t *typer) tsClass(n *gts.Node, c tsCtx) {
 				}
 			}
 			if v != nil {
-				inner.sc = (&scope{}).child()
+				inner.sc = t.tsChild(c.sc)
 				t.tsWalk(v, inner)
 			}
 		case "method_definition":
@@ -261,7 +272,7 @@ func (t *typer) tsClass(n *gts.Node, c tsCtx) {
 			inner.defs = append(defs, t.text(nm))
 			t.tsFunc(m, inner)
 		default:
-			t.tsWalk(m, tsCtx{defs: defs, sc: (&scope{}).child()})
+			t.tsWalk(m, tsCtx{defs: defs, sc: t.tsChild(c.sc)})
 		}
 	}
 }
@@ -309,10 +320,7 @@ func (t *typer) tsParamProps(ctor *gts.Node) [][2]string {
 // tsFunc reads a function: its parameters and names first (a name's type
 // holds wherever it's used), then its body.
 func (t *typer) tsFunc(fn *gts.Node, c tsCtx) {
-	sc := (&scope{}).child()
-	if c.sc != nil {
-		sc = c.sc.child() // a closure sees the function around it
-	}
+	sc := t.tsChild(c.sc) // a closure sees the function around it
 	c.sc = sc
 	if p := t.field(fn, "parameters"); p != nil {
 		for _, prm := range t.named(p) {
@@ -328,6 +336,14 @@ func (t *typer) tsFunc(fn *gts.Node, c tsCtx) {
 	t.tsCollect(body, c, true)
 	t.tsCollect(body, c, false)
 	t.tsWalk(body, c)
+}
+
+// tsChild is a new scope inside sc (nil: the module's top).
+func (t *typer) tsChild(sc *scope) *scope {
+	if sc == nil {
+		return (&scope{}).child()
+	}
+	return sc.child()
 }
 
 // tsParam defines a parameter (with its written type).

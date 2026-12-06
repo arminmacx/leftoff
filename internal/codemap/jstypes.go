@@ -149,13 +149,14 @@ func (rv *resolver) jsSubclasses(name string) []Sym {
 	return subs
 }
 
-// jsExtending are the types whose extends or implements writes name: the
-// innermost definition each use is in (as basesOf reads them; for a class
-// without a name, class extends X {} in a function, the function, whose
-// methods are that class's).
+// jsExtending are the types whose extends or implements writes name, or
+// pass it to a mixin (extends M(name)): the innermost definition each use
+// is in (as basesOf reads them; for a class without a name, class extends
+// X {} in a function, the function, whose methods are that class's; on
+// one line with its methods, the outer one).
 func (rv *resolver) jsExtending(name string) []Sym {
 	rows, err := rv.d.db.QueryContext(rv.ctx, `SELECT r.file_id, r.line, f.lang FROM refs r JOIN files f ON f.id = r.file_id JOIN projects p ON p.id = f.project_id
-		WHERE r.name = ? AND r.kind = 'inherit' AND p.key = ?`, name, rv.key)
+		WHERE r.name = ? AND r.kind IN ('inherit', 'mixin') AND p.key = ?`, name, rv.key)
 	if err != nil {
 		rv.err = err
 		return nil
@@ -188,7 +189,8 @@ func (rv *resolver) jsExtending(name string) []Sym {
 		syms := rv.symsOf(u.fileID)
 		for i := range syms {
 			s := &syms[i]
-			if s.Start <= u.line && u.line <= s.End && (in == nil || s.Start > in.Start || s.Start == in.Start && s.Kind == "class") {
+			if s.Start <= u.line && u.line <= s.End && (in == nil || s.Start > in.Start ||
+				s.Start == in.Start && (s.Kind == "class" || in.Kind != "class" && len(s.Qname) < len(in.Qname))) {
 				in = s
 			}
 		}

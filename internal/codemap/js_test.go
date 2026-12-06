@@ -474,6 +474,19 @@ func TestJSTypes(t *testing.T) {
 		"solo.ts":  "export class Solo { run() {} }\nexport function mk() { return class extends Solo { run() {} }; }\nexport function u(s: Solo) { s.run(); }\n",
 		"shop.ts":  "class Hidden { save() {} }\nexport { Hidden as Shop };\n",
 		"buy.ts":   "import { Shop } from './shop';\nexport function w(s: Shop) { s.save(); }\n",
+		"fa.js":    "export class FA { put() {} }\n",
+		"fb.js":    "export class FB { put() {} }\n",
+		"fbase.js": "import { FA } from './fa';\nexport class FBase {\n  constructor() { this.store = new FA(); }\n  run() { this.store.put(); }\n}\n",
+		"fkid.js":  "import { FBase } from './fbase';\nimport { FB } from './fb';\nexport class FKid extends FBase {\n  constructor() { super(); this.store = new FB(); }\n}\n",
+		"ca.ts":    "export class CA { ping() {} }\n",
+		"cb.ts":    "export class CB { ping() {} }\n",
+		"clo.ts":   "import { CA } from './ca';\nimport { CB } from './cb';\nconst s = new CA();\nexport function mk(s: CB) { return class { run() { s.ping(); } }; }\n",
+		"ta.ts":    "export class TA { tick() {} }\n",
+		"tb.ts":    "export class TB { tick() {} }\n",
+		"top.ts":   "import { TA } from './ta';\nimport { TB } from './tb';\nconst x = new TA();\nfor (const x of [new TB()]) { x.tick(); }\n",
+		"mix.ts":   "export class MP { spin() {} }\nconst M = (X) => class extends X {};\nexport class MQ extends M(MP) { spin() {} }\nexport function mf(p: MP) { p.spin(); }\n",
+		"mixj.js":  "import { JP } from './jp';\nconst M = (X) => class extends X {};\nexport class JQ extends M(JP) { whirl() {} }\nexport function jf() { const p = new JP(); p.whirl(); }\n",
+		"jp.js":    "export class JP { whirl() {} }\n",
 		"tree.ts":  "export class Top { go() {} }\nexport class Mid extends Top {}\nexport class Leaf extends Mid { go() {} }\nexport function q(t: Top) { t.go(); }\nexport function lone(l: Leaf) { l.go(); }\n",
 	})
 	same(t, "store", callers(t, db, key, one(t, db, key, "Store.save", "store.ts")), `repo.ts:4 in Repo.run (worked out)
@@ -499,6 +512,18 @@ use.ts:12 in g (unclear)`)
 alias.ts:2 in p (unclear)
 shape.ts:2 in h (unclear)
 use.ts:12 in g (unclear)`)
+	// a subclass sets the field to another class: not known
+	same(t, "a subclass's field", callers(t, db, key, one(t, db, key, "FA.put", "fa.js")), `fbase.js:4 in FBase.run (unclear)`)
+	same(t, "the subclass's", callers(t, db, key, one(t, db, key, "FB.put", "fb.js")), `fbase.js:4 in FBase.run (unclear)`)
+	// a class written in a function sees the function's names
+	same(t, "a parameter around a class", callers(t, db, key, one(t, db, key, "CB.ping", "cb.ts")), `clo.ts:4 in mk (worked out)`)
+	same(t, "not the module's", callers(t, db, key, one(t, db, key, "CA.ping", "ca.ts")), ``)
+	// a loop at the module's top binds its own x
+	same(t, "a loop's name", callers(t, db, key, one(t, db, key, "TB.tick", "tb.ts")), `top.ts:4 in  (unclear)`)
+	same(t, "not the module's x", callers(t, db, key, one(t, db, key, "TA.tick", "ta.ts")), `top.ts:4 in  (unclear)`)
+	// a class from a mixin comes from the class passed
+	same(t, "through a mixin", callers(t, db, key, one(t, db, key, "MQ.spin", "mix.ts")), `mix.ts:4 in mf (unclear)`)
+	same(t, "through a mixin in JavaScript", callers(t, db, key, one(t, db, key, "JQ.whirl", "mixj.js")), `mixj.js:4 in jf (unclear)`)
 	// through a class with no go of its own; a Leaf is only a Leaf
 	same(t, "a grandchild's", callers(t, db, key, one(t, db, key, "Top.go", "tree.ts")), `tree.ts:4 in q (unclear)`)
 	same(t, "the grandchild's", callers(t, db, key, one(t, db, key, "Leaf.go", "tree.ts")), `tree.ts:5 in lone (worked out)
