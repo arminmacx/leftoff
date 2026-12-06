@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/arminmacx/leftoff/internal/codemap/typenote"
@@ -58,11 +59,13 @@ type resolver struct {
 	jsAliases    map[int64][]ref        // jsRenamed
 	jsExportedAs map[string][]Sym       // jsExportedUnder
 	jsNearest    map[string][]JSPackage // jsScopeMaps
+	jsNames      map[string][]Sym       // jsImported
+	jsSubs       map[string][]Sym       // jsSubclasses
 	err          error
 }
 
 func (d *DB) resolver(ctx context.Context, key, goMod string) *resolver {
-	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}, fileSyms: map[int64][]Sym{}, jsReachMemo: map[string]*jsReached{}, fileInherits: map[int64][]ref{}, jsModules: map[int64]bool{}, jsAliases: map[int64][]ref{}, jsExportedAs: map[string][]Sym{}, jsNearest: map[string][]JSPackage{}}
+	return &resolver{d: d, ctx: ctx, key: key, goMod: goMod, imports: map[int64][]ref{}, byName: map[string][]Sym{}, cache: map[string]typeOf{}, inherit: map[string]bool{}, override: map[string]bool{}, jsMods: map[string][]jsFile{}, jsExports: map[int64][]string{}, fileSyms: map[int64][]Sym{}, jsReachMemo: map[string]*jsReached{}, fileInherits: map[int64][]ref{}, jsModules: map[int64]bool{}, jsAliases: map[int64][]ref{}, jsExportedAs: map[string][]Sym{}, jsNearest: map[string][]JSPackage{}, jsNames: map[string][]Sym{}, jsSubs: map[string][]Sym{}}
 }
 
 // certainty is certainty() with types: a call through a value whose type
@@ -79,27 +82,43 @@ func (rv *resolver) certainty(s Sym, same []Sym, r ref, imps []ref, in *Sym) str
 		rv.imports[r.fileID] = imps
 		return rv.superCertainty(s, r)
 	}
+	rv.imports[r.fileID] = imps
 	if isJS(s.Lang) {
-		rv.imports[r.fileID] = imps
-		return rv.jsCertainty(s, r, imps, in)
-	}
-	if r.kind == "call" && r.recv != "" {
-		rv.imports[r.fileID] = imps
-		t := rv.resolve(where{r.fileID, r.path, r.lang}, r.recv, 0)
-		switch {
-		case t.sym != nil && rv.overridden(*t.sym, s, same):
-		case t.sym != nil:
-			if owns(*t.sym, s) {
-				return WorkedOut
-			}
-			for _, o := range same {
-				if owns(*t.sym, o) {
-					return "" // it reaches that one
-				}
+		// Imports settle most calls; a type only one through a value
+		// (a maybe), which it makes sure or not s.
+		c := rv.jsCertainty(s, r, imps, in)
+		if c == Unclear {
+			if t, ok := rv.typed(s, same, r); ok {
+				return t
 			}
 		}
+		return c
+	}
+	if c, ok := rv.typed(s, same, r); ok {
+		return c
 	}
 	return certainty(s, same, r, imps, in, rv.goMod)
+}
+
+// typed decides a call through a value whose type is known and has a
+// method of that name: s (worked out) or another (no); false otherwise.
+func (rv *resolver) typed(s Sym, same []Sym, r ref) (string, bool) {
+	if r.kind != "call" || r.recv == "" || !isMethodKind(s.Kind) && !slices.ContainsFunc(same, func(o Sym) bool { return isMethodKind(o.Kind) }) {
+		return "", false // no method of that name for a type to have
+	}
+	t := rv.resolve(where{r.fileID, r.path, r.lang}, r.recv, 0)
+	if t.sym == nil || rv.overridden(*t.sym, s, same) {
+		return "", false
+	}
+	if owns(*t.sym, s) {
+		return WorkedOut, true
+	}
+	for _, o := range same {
+		if owns(*t.sym, o) {
+			return "", true // it reaches that one
+		}
+	}
+	return "", false
 }
 
 // owns: m is a method of type t (in its package, or its file in Python).
@@ -200,8 +219,10 @@ func (rv *resolver) name(w where, n string) typeOf {
 	if err != nil {
 		return typeOf{}
 	}
-	switch w.lang {
-	case "go":
+	switch {
+	case isJS(w.lang):
+		return rv.jsName(w, q, name, imps)
+	case w.lang == "go":
 		if q == "" {
 			for _, s := range rv.named(name) {
 				if s.Kind != "method" && path.Dir(s.Path) == path.Dir(w.path) {
@@ -225,7 +246,7 @@ func (rv *resolver) name(w where, n string) typeOf {
 			}
 			return typeOf{}
 		}
-	case "python":
+	case w.lang == "python":
 		module := "" // the module N is looked up in
 		if q == "" {
 			for _, s := range rv.named(name) {
@@ -336,6 +357,9 @@ func (rv *resolver) filesOf(ids []int64) (map[int64][]Sym, map[int64][]ref, erro
 // overridden: in Python, t is a Protocol, or one of the same-named methods
 // (s among them) is in a class that inherits from t.
 func (rv *resolver) overridden(t, s Sym, same []Sym) bool {
+	if isJS(t.Lang) {
+		return rv.jsOverridden(t, s, same)
+	}
 	if t.Lang != "python" {
 		return false // Go: a method set is fixed by the type
 	}

@@ -143,6 +143,7 @@ var contentSteps = []struct{ name, sql string }{
 	// An index adds nothing older builds can't read, so it is a step, not
 	// a schema version.
 	{"export-alias-index", `CREATE INDEX IF NOT EXISTS refs_by_export_alias ON refs (alias) WHERE kind = 'export'`},
+	{"js-types", `UPDATE files SET hash = '', mtime_ns = 0 WHERE lang IN ('javascript', 'typescript', 'tsx')`},
 }
 
 // Open opens (or creates) the code map in dataDir. One written by a newer

@@ -39,6 +39,7 @@ type typeInfo struct {
 type scope struct {
 	names map[string]string
 	up    *scope
+	fixed map[string]bool // TypeScript: names whose written type stands, whatever is assigned
 }
 
 func (s *scope) child() *scope { return &scope{names: map[string]string{}, up: s} }
@@ -114,6 +115,8 @@ func inferTypes(l *lang, root *gts.Node, src []byte) *typeInfo {
 		t.goFile(root)
 	case "python":
 		t.pyFile(root)
+	case "javascript", "typescript", "tsx":
+		t.tsFile(root)
 	}
 	return t.info
 }

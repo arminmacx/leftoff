@@ -53,11 +53,11 @@ import ./q|q| 5 from=-
 import ./q|w|e 5 from=-
 export |App| 6 from=-
 inherit |Base| 10 from=Foo
-call this|#run| 12 from=Foo.h
+call this|#run| 12 from=Foo.h type=#Foo
 call |Foo| 13 from=Foo.make
-call this|run| 14 from=Foo.run
+call this|run| 14 from=Foo.run type=#Foo
 call ns|f| 14 from=Foo.run
-call a|b| 14 from=Foo.run
+call a|b| 14 from=Foo.run type=a
 call ns|Bar| 14 from=Foo.run
 inherit ns|Base| 16 from=G
 call |inner| 17 from=gen
@@ -104,8 +104,8 @@ import ./util|*| 4 from=-
 inherit |D| 8 from=C
 inherit |I| 8 from=C
 inherit ns|J| 8 from=C
-call this|z| 10 from=C.handle
-call this|z| 11 from=C.m
+call this|z| 10 from=C.handle type=#C
+call this|z| 11 from=C.m type=#C
 `)
 	// .tsx reads JSX too
 	r, err = File("c.tsx", []byte("export const App = () => <Layout><Button /></Layout>;\n"))

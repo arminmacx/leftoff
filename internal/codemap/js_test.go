@@ -455,3 +455,52 @@ sub/x.ts:2 in  (unclear)`)
 sub/x.ts:2 in  (unclear)`)
 	same(t, "so not the jsconfig's", callers(t, db, key, one(t, db, key, "button", "proj/old/ui/button.ts")), `sub/x.ts:2 in  (unclear)`)
 }
+
+// Types: a call through a value whose class is known (written, new C(),
+// this.field, a function's return type, through imports of any kind)
+// reaches that class's method and no other; a class that comes from it
+// with its own such method, an interface, or a value of unknown type
+// leave the call as before.
+func TestJSTypes(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"store.ts": "export class Store { save() {} }\nexport function make(): Store { return new Store(); }\nexport interface Store { extra?: number }\n",
+		"alias.ts": "import { Store } from '@/store';\nexport function p(s: Store) { s.save(); }\n",
+		"other.ts": "export class Other { save() {} }\n",
+		"def.ts":   "export default class Def { save() {} }\n",
+		"repo.ts":  "import { Store } from './store';\nexport class Repo {\n  constructor(private store: Store) {}\n  run() { this.store.save(); }\n}\n",
+		"use.ts":   "import { Store, make } from './store';\nimport * as m from './store';\nimport { Other } from './other';\nimport Def from './def';\nconst s = new Store();\ns.save();\nfunction f(o: Other) { o.save(); }\nmake().save();\nlet v: m.Store = make();\nv.save();\nnew Def().save();\nfunction g(x) { x.save(); }\n",
+		"shape.ts": "interface Saver { save(): void }\nexport function h(s: Saver) { s.save(); }\n",
+		"base.ts":  "export class Base { load() {} }\nexport class Kid extends Base { load() {} }\nexport function k(b: Base) { b.load(); }\n",
+		"solo.ts":  "export class Solo { run() {} }\nexport function mk() { return class extends Solo { run() {} }; }\nexport function u(s: Solo) { s.run(); }\n",
+		"shop.ts":  "class Hidden { save() {} }\nexport { Hidden as Shop };\n",
+		"buy.ts":   "import { Shop } from './shop';\nexport function w(s: Shop) { s.save(); }\n",
+		"tree.ts":  "export class Top { go() {} }\nexport class Mid extends Top {}\nexport class Leaf extends Mid { go() {} }\nexport function q(t: Top) { t.go(); }\nexport function lone(l: Leaf) { l.go(); }\n",
+	})
+	same(t, "store", callers(t, db, key, one(t, db, key, "Store.save", "store.ts")), `repo.ts:4 in Repo.run (worked out)
+use.ts:6 in  (worked out)
+use.ts:8 in  (worked out)
+use.ts:10 in  (worked out)
+alias.ts:2 in p (unclear)
+shape.ts:2 in h (unclear)
+use.ts:12 in g (unclear)`)
+	same(t, "other", callers(t, db, key, one(t, db, key, "Other.save", "other.ts")), `use.ts:7 in f (worked out)
+alias.ts:2 in p (unclear)
+shape.ts:2 in h (unclear)
+use.ts:12 in g (unclear)`)
+	same(t, "default", callers(t, db, key, one(t, db, key, "Def.save", "def.ts")), `use.ts:11 in  (worked out)
+alias.ts:2 in p (unclear)
+shape.ts:2 in h (unclear)
+use.ts:12 in g (unclear)`)
+	// b may be a Kid, which has its own load: both stay maybes
+	same(t, "a kid's own", callers(t, db, key, one(t, db, key, "Base.load", "base.ts")), `base.ts:3 in k (unclear)`)
+	same(t, "the kid's", callers(t, db, key, one(t, db, key, "Kid.load", "base.ts")), `base.ts:3 in k (unclear)`)
+	same(t, "a class without a name", callers(t, db, key, one(t, db, key, "Solo.run", "solo.ts")), `solo.ts:3 in u (unclear)`)
+	same(t, "exported under another name", callers(t, db, key, one(t, db, key, "Hidden.save", "shop.ts")), `buy.ts:2 in w (worked out)
+alias.ts:2 in p (unclear)
+shape.ts:2 in h (unclear)
+use.ts:12 in g (unclear)`)
+	// through a class with no go of its own; a Leaf is only a Leaf
+	same(t, "a grandchild's", callers(t, db, key, one(t, db, key, "Top.go", "tree.ts")), `tree.ts:4 in q (unclear)`)
+	same(t, "the grandchild's", callers(t, db, key, one(t, db, key, "Leaf.go", "tree.ts")), `tree.ts:5 in lone (worked out)
+tree.ts:4 in q (unclear)`)
+}

@@ -217,3 +217,98 @@ call 23 y.flush on ()Store
 	}
 	check(t, "go", typed(r), "call 8 x.Run on A")
 }
+
+// TypeScript: what is written (annotations, return types, fields,
+// constructor parameter properties), new C(), this in a class's methods;
+// a written type stands, a name given two types isn't known, null aside.
+func TestTSTypes(t *testing.T) {
+	src := `import { Store } from './store';
+import * as m from './m';
+const lib = require('./lib');
+export const shared = new Store();
+let swapped = new Store();
+let kept: Store = new Store();
+class Repo {
+  db: m.Db | null;
+  cache = new m.Cache();
+  later;
+  constructor(private store: Store, readonly name: string, plain: Store) {
+    this.later = new Store();
+    this.store.save();
+  }
+  get(a: Store[], b?: Map<string, Store>): Store {
+    const s = new Store();
+    let t = this.find();
+    let u = null;
+    u = new Store();
+    let v = new Store();
+    v = make();
+    const { w } = s;
+    for (const x of a) { x.save(); }
+    s.save(); t.save(); u.save(); v.save(); w.save();
+    this.db.open(); this.cache.get(); this.later.save(); plain;
+    (s as m.Other).run(); lib.go(); m.f(); kept.save(); swapped.save();
+    const h = () => this.store.save();
+    function inner() { this.store.save(); }
+    const o = { k() { this.store.save(); } };
+    let z = new Store();
+    const reset = () => { z = make(); };
+    z.save();
+    return s;
+  }
+  find(): Store | undefined { return undefined; }
+  static make() { this.store.save(); }
+  handle = (): Repo => this;
+}
+export function make(): m.Thing { return new m.Thing(); }
+swapped = make();
+class Box {
+  db: Store;
+  pair: Store | m.Thing;
+  constructor() { this.db = make(); }
+  run() {
+    let k: Store = new Store();
+    k = make();
+    let z = new Store();
+    [1].forEach(function () { this.db.save(); });
+    k.save(); z.save(); this.db.save(); this.pair.save();
+    function setz() { z = make(); }
+    let y = new Store();
+    y.save();
+    on(() => { y = make(); });
+  }
+}
+`
+	r, err := File("a.ts", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "types", typed(r), `
+result shared = Store
+result kept = Store
+result Repo.get = Store
+result Repo.find = Store
+result Repo.handle = Repo
+result make = m.Thing
+field Repo.db = m.Db
+field Repo.cache = m.Cache
+field Repo.store = Store
+field Repo.later = Store
+call 13 this.store.save on #Repo>store
+call 17 this.find on #Repo
+call 24 s.save on Store
+call 24 t.save on #Repo>()find
+call 24 u.save on Store
+call 25 this.db.open on #Repo>db
+call 25 this.cache.get on #Repo>cache
+call 25 this.later.save on #Repo>later
+call 26 (s as m.Other).run on m.Other
+call 26 kept.save on kept
+call 26 swapped.save on swapped
+call 27 this.store.save on #Repo>store
+field Box.db = Store
+call 50 k.save on Store
+call 50 this.db.save on #Box>db
+call 50 this.pair.save on #Box>pair
+`)
+}
