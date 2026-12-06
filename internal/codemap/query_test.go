@@ -351,3 +351,26 @@ m.py:14 in f (unclear)`)
 	same(t, "callers of File.close", callers(t, db, key, one(t, db, key, "File.close", "m.py")), "m.py:27 in shut (unclear)")
 	same(t, "callers of Closer.close", callers(t, db, key, one(t, db, key, "Closer.close", "m.py")), "m.py:27 in shut (unclear)")
 }
+
+// A call back into the function itself (recursion, also a maybe one
+// through a value) is neither one of its calls nor outside the project;
+// a library call still is outside.
+func TestCallsRecursion(t *testing.T) {
+	db, key := mapOf(t, map[string]string{
+		"go.mod":  "module example.com/x\n",
+		"walk.go": "package x\n\nimport \"fmt\"\n\nfunc walk(n int) {\n\tfmt.Println(n)\n\twalk(n - 1)\n}\n",
+		"walk.py": "def walk(n):\n    print(n)\n    walk(n - 1)\n",
+		"tree.js": "export class Node {\n  visit(other) {\n    other.visit(this);\n    this.visit(null);\n    console.log(1);\n  }\n}\n",
+	})
+	for _, c := range []struct{ name, path string }{{"walk", "walk.go"}, {"walk", "walk.py"}, {"Node.visit", "tree.js"}} {
+		got := calls(t, db, key, one(t, db, key, c.name, c.path))
+		want := "outside: fmt.Println"
+		switch c.path {
+		case "walk.py":
+			want = "" // print is a builtin: not recorded
+		case "tree.js":
+			want = "outside: console.log"
+		}
+		same(t, c.path, got, want)
+	}
+}

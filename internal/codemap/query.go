@@ -398,10 +398,12 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 			byName[lookup] = targets
 		}
 		var reached []Use
+		self := false // the call may be s's own (recursion): not listed, and not one outside
 		for i := range targets {
 			t := targets[i]
 			if t.ID == s.ID {
-				continue // recursion
+				self = rv.certainty(t, targets, r, imps, in) != ""
+				continue
 			}
 			if c := rv.certainty(t, targets, r, imps, in); c != "" {
 				reached = append(reached, Use{Path: r.path, Line: r.line, Certainty: c, Target: &t})
@@ -412,6 +414,7 @@ func (d *DB) Calls(ctx context.Context, key string, s Sym) (uses []Use, vague, o
 			shown = r.qual + "." + r.name
 		}
 		switch {
+		case len(reached) == 0 && self:
 		case len(reached) == 0:
 			if !seen["out:"+shown] {
 				seen["out:"+shown] = true
